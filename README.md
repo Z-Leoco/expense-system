@@ -12,6 +12,7 @@ PC 与手机共用一套响应式 Web 界面，支持 PWA 添加到主屏幕；�
   <img alt="MySQL" src="https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white">
   <img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white">
   <img alt="PWA" src="https://img.shields.io/badge/PWA-Ready-5A0FC8">
+  <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-2ea44f">
 </p>
 
 ## 为什么选择这套系统
@@ -268,6 +269,10 @@ npm run build
 2. 前端执行 `npm run build`；
 3. 涉及业务流程时按 `docs/TESTING.md` 做对应回归；
 4. 不提交 `.env`、`data/`、真实发票、业务数据、密钥或备份文件。
+
+## 开源许可
+
+本项目采用 [MIT License](LICENSE)，允许个人和企业免费使用、修改、分发及商用。请在分发时保留原始版权与许可声明。
 
 ## 数据与安全边界
 
