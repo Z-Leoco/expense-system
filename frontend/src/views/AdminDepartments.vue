@@ -1,0 +1,76 @@
+<template>
+  <div class="card">
+    <div class="flex-between mb">
+      <h3 style="margin:0">部门管理</h3>
+      <button class="btn btn-primary btn-sm" @click="openEdit(null)">➕ 新增部门</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>部门名称</th><th>负责人（审批转交上级）</th><th>人数</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr v-for="d in list" :key="d.id">
+            <td>{{ d.name }}</td><td>{{ d.manager_name || '-' }}</td><td>{{ d.user_count }}</td>
+            <td class="flex">
+              <button class="btn btn-sm" @click="openEdit(d)">编辑</button>
+              <button class="btn btn-sm btn-danger" @click="remove(d)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div v-if="editing" class="modal-mask" @click.self="editing = null">
+      <div class="modal">
+        <h3>{{ editing.id ? '编辑部门' : '新增部门' }}</h3>
+        <div class="form-row"><label>部门名称 *</label><input v-model="editing.name" /></div>
+        <div class="form-row"><label>部门负责人</label>
+          <select v-model="editing.manager_id">
+            <option :value="null">未设置</option>
+            <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}（{{ u.username }}）</option>
+          </select>
+        </div>
+        <div class="flex mt">
+          <button class="btn" @click="editing = null">取消</button>
+          <button class="btn btn-primary" @click="save">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, inject } from 'vue';
+import { api } from '../api';
+
+const toast = inject('toast');
+const list = ref([]);
+const users = ref([]);
+const editing = ref(null);
+
+async function load() {
+  const [d, u] = await Promise.all([api.get('/admin/departments'), api.get('/admin/user-options')]);
+  list.value = d.list;
+  users.value = u.list;
+}
+function openEdit(d) {
+  editing.value = d ? { ...d } : { name: '', manager_id: null };
+}
+async function save() {
+  try {
+    if (editing.value.id) await api.put(`/admin/departments/${editing.value.id}`, editing.value);
+    else await api.post('/admin/departments', editing.value);
+    toast('已保存');
+    editing.value = null;
+    load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function remove(d) {
+  if (!confirm(`删除部门「${d.name}」？`)) return;
+  try {
+    await api.del(`/admin/departments/${d.id}`);
+    toast('已删除');
+    load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+onMounted(load);
+</script>

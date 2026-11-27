@@ -1,0 +1,127 @@
+name: expense-system
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: expense-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      # 允许 root 从容器网络访问（仅供备份容器在业务账号权限不足时回退使用）
+      MYSQL_ROOT_HOST: '%'
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-expense_db}
+      MYSQL_USER: ${MYSQL_USER:-expense}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+      - --max_allowed_packet=64M
+    volumes:
+      # 数据库文件持久化到宿主机目录，容器删除/重建不丢数据
+      - ${DATA_ROOT:-./data}/mysql:/var/lib/mysql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build: ./backend
+    container_name: expense-backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${MYSQL_DATABASE:-expense_db}
+      DB_USER: ${MYSQL_USER:-expense}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123}
+      UPLOAD_DIR: /app/uploads
+      BACKUP_DIR: /backup
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+      # OCR_PROVIDER: none | http （http 模式将文件 POST 到 OCR_API_URL）
+      OCR_PROVIDER: ${OCR_PROVIDER:-none}
+      OCR_API_URL: ${OCR_API_URL:-}
+      OCR_API_KEY: ${OCR_API_KEY:-}
+      TZ: Asia/Shanghai
+    volumes:
+      # 发票原始文件持久化到宿主机独立目录
+      - ${DATA_ROOT:-./data}/uploads:/app/uploads
+      # 备份目录只读挂载，用于备份状态监控与手动触发
+      - ${DATA_ROOT:-./data}/backups:/backup
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build: ./frontend
+    container_name: expense-frontend
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - backend
+    networks:
+      - internal
+
+  backup:
+    build: ./backup
+    container_name: expense-backup
+    restart: unless-stopped
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${MYSQL_DATABASE:-expense_db}
+      # 优先用业务账号（容器网络下必定可连）；权限不足时回退 root
+      DB_USER: ${MYSQL_USER:-expense}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      DB_ROOT_USER: root
+      DB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      UPLOAD_DIR: /uploads
+      BACKUP_DIR: /backup
+      RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      # NAS 同步目标（可选）：rsync 目标，如 user@nas:/volume1/expense-backup 或已挂载目录路径
+      NAS_TARGET: ${NAS_TARGET:-}
+      # 容器内私钥路径；宿主机私钥通过下方只读挂载提供
+      NAS_SSH_KEY: ${NAS_SSH_KEY:-/run/secrets/nas_key}
+      # 自动备份时间（cron 分 时），默认每天 02:00 备份数据库、02:40 备份附件
+      DB_BACKUP_TIME: ${DB_BACKUP_TIME:-0 2}
+      FILE_BACKUP_TIME: ${FILE_BACKUP_TIME:-40 2}
+      TZ: Asia/Shanghai
+    volumes:
+      - ${DATA_ROOT:-./data}/uploads:/uploads:ro
+      - ${DATA_ROOT:-./data}/backups:/backup
+      # NAS SSH 私钥只读挂载（默认 ./secrets/nas_key，可用 NAS_SSH_KEY_HOST 修改）
+      - ${NAS_SSH_KEY_HOST:-./secrets/nas_key}:/run/secrets/nas_key:ro
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - internal
+    healthcheck:
+      # 心跳文件 2 分钟内未刷新即视为调度异常（docker compose ps 可直接看到）
+      test: ["CMD-SHELL", "find /backup/.scheduler-heartbeat -mmin -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+networks:
+  internal:
+    driver: bridge

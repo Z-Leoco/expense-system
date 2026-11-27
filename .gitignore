@@ -1,0 +1,28 @@
+# Dependencies and builds
+node_modules/
+dist/
+
+# Runtime business data (never publish)
+data/
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql.gz
+*.sqlite
+*.sqlite3
+/*.db
+
+# Logs, temporary files and local tooling
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+coverage/
