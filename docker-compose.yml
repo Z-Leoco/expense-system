@@ -7,8 +7,8 @@ services:
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      # 允许 root 从容器网络访问（仅供备份容器在业务账号权限不足时回退使用）
-      MYSQL_ROOT_HOST: '%'
+      # 备份优先使用业务账号。若已授予业务账号备份权限，可设置 MYSQL_ROOT_HOST=localhost 收紧 root 远程登录
+      MYSQL_ROOT_HOST: ${MYSQL_ROOT_HOST:-%}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-expense_db}
       MYSQL_USER: ${MYSQL_USER:-expense}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
@@ -34,6 +34,8 @@ services:
     build: ./backend
     container_name: expense-backend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -44,7 +46,11 @@ services:
       DB_PASSWORD: ${MYSQL_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123}
+      FILE_TICKET_EXPIRES_IN: ${FILE_TICKET_EXPIRES_IN:-5m}
+      # 留空则由后端生成随机初始密码并只在首次启动日志打印一次
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # 仅在需要演示账号时设为 1；生产环境保持 0
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-0}
       UPLOAD_DIR: /app/uploads
       BACKUP_DIR: /backup
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
@@ -73,6 +79,8 @@ services:
     build: ./frontend
     container_name: expense-frontend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${WEB_PORT:-8080}:80"
     depends_on:
@@ -84,6 +92,8 @@ services:
     build: ./backup
     container_name: expense-backup
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       DB_HOST: mysql
       DB_PORT: 3306

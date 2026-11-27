@@ -26,14 +26,20 @@ router.post('/login', loginLimiter, async (req, res) => {
   }
   if (rows[0].status !== 1) return res.status(403).json({ error: '账号已停用' });
   const roles = (await query('SELECT role FROM user_roles WHERE user_id = ?', [rows[0].id])).map(r => r.role);
-  const token = jwt.sign({ uid: rows[0].id }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+  const token = jwt.sign(
+    { uid: rows[0].id, ver: Number(rows[0].token_version || 0) },
+    config.jwtSecret,
+    { expiresIn: config.jwtExpiresIn }
+  );
   req.user = { id: rows[0].id, name: rows[0].name };
   await audit(req, 'login', 'user', rows[0].id, { username });
   res.json({
     token,
+    must_change_password: Number(rows[0].must_change_password || 0) === 1,
     user: {
       id: rows[0].id, username: rows[0].username, name: rows[0].name,
-      department_id: rows[0].department_id, roles
+      department_id: rows[0].department_id, roles,
+      must_change_password: Number(rows[0].must_change_password || 0) === 1
     }
   });
 });
@@ -49,9 +55,13 @@ router.post('/change-password', authRequired, async (req, res) => {
   if (!bcrypt.compareSync(old_password || '', rows[0].password_hash)) {
     return res.status(400).json({ error: '原密码错误' });
   }
-  await query('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(new_password, 10), req.user.id]);
+  // 改密后吊销所有已签发 token，其他设备必须重新登录
+  await query(
+    'UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = 0 WHERE id = ?',
+    [bcrypt.hashSync(new_password, 10), req.user.id]
+  );
   await audit(req, 'change_password', 'user', req.user.id, {});
-  res.json({ ok: true });
+  res.json({ ok: true, relogin: true });
 });
 
 module.exports = router;

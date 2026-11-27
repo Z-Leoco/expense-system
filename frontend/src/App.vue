@@ -2,7 +2,7 @@
   <Login v-if="isLoginPage" />
   <div v-else-if="store.user" class="layout">
     <aside class="sidebar">
-      <div class="logo">付款报销系统</div>
+      <div class="logo">付款报销系统<span class="logo-version">v{{ APP_VERSION }}</span></div>
       <nav>
         <template v-for="g in navGroups" :key="g.title">
           <div v-if="g.items.length" class="nav-group">{{ g.title }}</div>
@@ -46,6 +46,9 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
+// 2.0.2：审批流支持出纳角色参与逐级审批，出纳付款能力保持不变
+const APP_VERSION = '2.0.2';
+
 const route = useRoute();
 const router = useRouter();
 
@@ -83,7 +86,7 @@ const allNav = [
     { to: '/expense/new', label: '报销申请', icon: '🧾' },
     { to: '/invoices', label: '发票查重', icon: '🔍' }
   ]},
-  { group: '审批', roles: ['approver', 'admin'], items: [
+  { group: '审批', roles: ['approver', 'cashier', 'admin'], items: [
     { to: '/approvals', label: '待我审批', icon: '✅' }
   ]},
   { group: '出纳', roles: ['cashier', 'admin'], items: [
@@ -117,10 +120,12 @@ const mobileNav = computed(() => {
     { to: '/apply/new', label: '付款', icon: '💸' },
     { to: '/expense/new', label: '报销', icon: '🧾' }
   ];
-  if (store.hasRole('approver', 'admin')) items.push({ to: '/approvals', label: '审批', icon: '✅' });
-  else if (store.hasRole('cashier')) items.push({ to: '/cashier', label: '出纳', icon: '💵' });
+  if (store.hasRole('approver', 'cashier', 'admin')) items.push({ to: '/approvals', label: '审批', icon: '✅' });
+  if (store.hasRole('cashier')) items.push({ to: '/cashier', label: '出纳', icon: '💵' });
   else if (store.hasRole('finance')) items.push({ to: '/finance', label: '财务', icon: '💼' });
-  return items.slice(0, 5);
+  // 兼任审批人与出纳时同时保留两个入口，避免开放审批后挤掉付款工作台
+  const hasApproval = store.hasRole('approver', 'cashier', 'admin');
+  return items.slice(0, hasApproval && store.hasRole('cashier') ? 6 : 5);
 });
 
 function isActive(to) {
@@ -189,7 +194,7 @@ async function loadFinanceCounts() {
   } catch { /* 计数失败不影响页面使用，下轮自动重试 */ }
 }
 async function loadApprovalCount() {
-  if (!store.token || !store.hasRole('approver', 'admin')) { approvalCount.value = 0; return; }
+  if (!store.token || !store.hasRole('approver', 'cashier', 'admin')) { approvalCount.value = 0; return; }
   try {
     const { api } = await import('./api');
     approvalCount.value = Number((await api.get('/approvals/count')).count || 0);
@@ -226,13 +231,17 @@ async function changePwd() {
   try {
     const { api } = await import('./api');
     await api.post('/auth/change-password', { old_password: oldP, new_password: newP });
-    showToast('密码修改成功');
+    // 后端已吊销全部旧会话，需用新密码重新登录
+    showToast('密码修改成功，请使用新密码重新登录');
+    store.logout();
+    location.hash = '#/login';
   } catch (e) { showToast(e.message, 'err'); }
 }
 </script>
 
 <style scoped>
 .sidebar a { position: relative; }
+.logo-version { font-size: 11px; font-weight: 400; opacity: .55; margin-left: 6px; letter-spacing: .5px; }
 .nav-badge, .mobile-badge {
   position: absolute; min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: 999px; background: #e5484d; color: #fff;

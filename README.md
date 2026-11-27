@@ -7,6 +7,7 @@
 PC 与手机共用一套响应式 Web 界面，支持 PWA 添加到主屏幕；前后端、数据库和备份任务通过 Docker Compose 一键启动，业务数据独立持久化。
 
 <p>
+  <img alt="Version" src="https://img.shields.io/badge/Version-2.0.2-blue">
   <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white">
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-Express-339933?logo=nodedotjs&logoColor=white">
   <img alt="MySQL" src="https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white">
@@ -14,6 +15,8 @@ PC 与手机共用一套响应式 Web 界面，支持 PWA 添加到主屏幕；�
   <img alt="PWA" src="https://img.shields.io/badge/PWA-Ready-5A0FC8">
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-2ea44f">
 </p>
+
+**当前版本：v2.0.2** · [查看完整更新记录](CHANGELOG.md)
 
 ## 为什么选择这套系统
 
@@ -50,6 +53,7 @@ PC 与手机共用一套响应式 Web 界面，支持 PWA 添加到主屏幕；�
 - **部门 + 金额双维度路由**：部门专属流程优先，未绑定部门的流程作为通用兜底。
 - **区间冲突防护**：同一部门的启用流程金额区间不能重叠，避免路由不确定。
 - **禁止自审**：本人审批优先使用有效替代人；无法替代时跳过本级并进入下一有效步骤，不产生空审批待办。
+- **出纳也可审批**：审批级别可指定出纳人员或出纳角色，出纳仍保留审核与付款工作台。
 - **出纳工作台**：待审核、待付款分开管理；单笔或合并付款均需唯一交易流水号，整批事务提交。
 - **财务工作台**：接收已付款申请并归档；归档列表支持申请时间、日期区间、标题和申请人组合搜索，以及 20/50/100 条分页。
 - **待办提醒**：待审批、出纳、财务菜单和页签显示红点计数。
@@ -135,23 +139,27 @@ http://服务器IP:8080
 
 ### 首次登录
 
-首次启动会创建以下演示账号：
+首次启动只创建管理员账号（不播种演示数据）：
 
 | 账号 | 初始密码 | 角色 |
 | --- | --- | --- |
-| `admin` | `.env` 的 `ADMIN_PASSWORD`，默认 `Admin@123` | 管理员、审批、出纳、财务、申请人 |
-| `boss` | `Boss@123` | 审批人、申请人 |
-| `finance` | `Finance@123` | 财务、申请人 |
-| `cashier` | `Cashier@123` | 出纳、申请人 |
-| `demo` | `Demo@123` | 申请人 |
+| `admin` | `.env` 的 `ADMIN_PASSWORD`；留空则**随机生成并只在首次启动日志打印一次**：`docker compose logs backend | grep '初始密码'` | 管理员、审批、出纳、财务、申请人 |
 
-> **安全提醒：演示账号只用于首次验收。正式使用前必须修改所有密码，并删除或停用不需要的演示账号。不要将使用默认密码的系统直接暴露到公网。**
+首次登录后系统会强制要求修改密码（修改后所有旧登录态立即失效）。
+
+需要演示数据时，在 `.env` 设置 `SEED_DEMO_USERS=1` 后清空数据库重新初始化，会额外创建
+`boss`（审批）/`finance`（财务）/`cashier`（出纳）/`demo`（申请人）与一条演示审批流，
+密码随机生成并同样只在启动日志打印一次。
+
+> **安全提醒：系统不再提供任何公开默认密码。如果看到公开文档或旧版本截图中出现 `Admin@123` 等密码，那是旧版本行为，请勿在新部署中沿用。**
 
 ### 升级现有部署
 
 ```bash
 cd expense-system
 git pull
+# 首次从旧版本升级到 v2.0.2 前，必须先在 .env 中设置强随机 JWT_SECRET：
+#   openssl rand -hex 32  （Linux/Mac）
 docker compose up -d --build
 ```
 
@@ -164,9 +172,11 @@ docker compose up -d --build
 | `MYSQL_ROOT_PASSWORD` | 无安全默认值 | MySQL root 密码，生产必须修改 |
 | `MYSQL_DATABASE` | `expense_db` | 数据库名 |
 | `MYSQL_USER` / `MYSQL_PASSWORD` | `expense` / 示例密码 | 业务数据库账号 |
-| `JWT_SECRET` | 示例值 | 登录令牌密钥，生产必须替换为长随机串 |
+| `JWT_SECRET` | **必填，无默认值** | 登录令牌密钥；缺失/过短/使用示例值时后端拒绝启动。生成：`openssl rand -hex 32` |
 | `JWT_EXPIRES_IN` | `12h` | 登录令牌有效期 |
-| `ADMIN_PASSWORD` | `Admin@123` | 首次创建 admin 的密码，仅首次生效 |
+| `FILE_TICKET_EXPIRES_IN` | `5m` | 文件下载票据有效期（正式 token 不再出现在 URL 中） |
+| `ADMIN_PASSWORD` | 空 | 首次创建 admin 的密码；留空则随机生成并只在启动日志打印一次 |
+| `SEED_DEMO_USERS` | `0` | `1` 时创建演示账号与演示审批流（生产保持 0） |
 | `WEB_PORT` | `8080` | Web 对外端口 |
 | `MAX_UPLOAD_MB` | `50` | 单文件上传限制 |
 | `DATA_ROOT` | `./data` | 宿主机持久化目录 |

@@ -8,7 +8,7 @@ const config = require('../config');
 const { query, getConn, nextNo } = require('../db');
 const { authRequired } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
-const { recognizeInvoice } = require('../utils/ocr');
+const { recognizeInvoice, toMoney } = require('../utils/ocr');
 const { decodeOriginalName } = require('../utils/upload');
 const { normalizeExpenseSheet } = require('../utils/formSheet');
 
@@ -48,7 +48,8 @@ function txt(v) { return v == null ? '' : String(v).trim(); }
  * 列：A序号 B业务发生时间 C事由 D数量 E单位 F单价 G金额 H专票 I普票 J有收据 K无收据 L备注
  */
 function parseExpenseWorkbook(filePath) {
-  const wb = XLSX.readFile(filePath, { cellDates: false, raw: true });
+  // 限制解析规模，降低恶意/异常工作簿造成的 CPU 与内存消耗（原型污染/ReDoS 风险面收敛）
+  const wb = XLSX.readFile(filePath, { cellDates: false, raw: true, sheetRows: 2000 });
   const ws = wb.Sheets[wb.SheetNames[0]];
   if (!ws) throw new Error('工作簿为空');
   const cell = (addr) => (ws[addr] ? ws[addr].v : undefined);
@@ -342,7 +343,7 @@ router.post('/items/:itemId/file', uploadItemFile.single('file'), async (req, re
     const r = await query(
       `INSERT INTO invoices(application_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount, file_path, original_name, file_type, ocr_status, ocr_raw, dup_flag, added_after_submit)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,0)`,
-      [app.id, f.invoice_no, f.invoice_date || null, f.seller || '', f.buyer || '', f.amount, f.tax_amount,
+      [app.id, f.invoice_no, f.invoice_date || null, f.seller || '', f.buyer || '', toMoney(f.amount), toMoney(f.tax_amount),
        rel, req.file.originalname, ext.slice(1), ocr.status, ocr.raw || '']
     );
     await query('UPDATE expense_items SET invoice_id = ?, attachment_id = NULL WHERE id = ?', [r.insertId, item.id]);

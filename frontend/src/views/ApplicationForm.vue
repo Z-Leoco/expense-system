@@ -19,7 +19,7 @@
       <div v-for="inv in invoices" :key="inv.id" class="invoice-item" :class="{ dup: inv.dup_flag }">
         <div class="flex-between">
           <div>
-            <a :href="fileUrl(inv)" target="_blank">{{ inv.original_name }}</a>
+            <a href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a>
             <span class="tag" :class="ocrTag(inv.ocr_status).cls" style="margin-left:8px">{{ ocrLabel(inv.ocr_status) }}</span>
             <span v-if="inv.dup_flag" class="tag tag-red" style="margin-left:6px">⚠ 重复报销</span>
           </div>
@@ -49,7 +49,7 @@
       </div>
       <div v-for="att in otherAttachments" :key="att.id" class="attachment-item">
         <div>
-          <a :href="attUrl(att) + '&download=1'" target="_blank">{{ att.original_name }}</a>
+          <a href="#" @click.prevent="openAttachment(att.id, true)">{{ att.original_name }}</a>
           <span class="muted" style="margin-left:8px">{{ fmtSize(att.file_size) }}</span>
         </div>
         <button class="btn btn-sm btn-danger" @click="removeOther(att)">删除</button>
@@ -74,6 +74,7 @@ import { api } from '../api';
 import { store } from '../store';
 import PaymentSheet from '../components/PaymentSheet.vue';
 import { blankPaymentSheet, mergePaymentSheet, paymentAmount, paymentTitle, PAYMENT_MAX } from '../paymentSheet';
+import { openFile } from '../fileLink';
 
 const route = useRoute();
 const router = useRouter();
@@ -101,8 +102,8 @@ const payload = computed(() => ({
 const otherAttachments = computed(() => attachments.value.filter(a => a.kind === 'other'));
 const otherSize = computed(() => otherAttachments.value.reduce((s, a) => s + Number(a.file_size || 0), 0));
 
-const fileUrl = (inv) => `/api/files/invoice/${inv.id}?token=${encodeURIComponent(store.token)}`;
-const attUrl = (att) => `/api/files/attachment/${att.id}?token=${encodeURIComponent(store.token)}`;
+const openInvoice = (id) => openFile(`/api/files/invoice/${id}`);
+const openAttachment = (id, download = false) => openFile(`/api/files/attachment/${id}`, download);
 const ocrLabel = (s) => ({ success: 'OCR 识别成功', partial: 'OCR 部分识别', manual: '待人工填写', failed: '识别失败' }[s] || s);
 const ocrTag = (s) => ({ success: { cls: 'tag-green' }, partial: { cls: 'tag-orange' }, manual: { cls: 'tag-gray' }, failed: { cls: 'tag-red' } }[s] || { cls: 'tag-gray' });
 

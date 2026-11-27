@@ -74,6 +74,7 @@
             <div class="form-row" v-if="l.approver_type === 'role'"><label>所需角色</label>
               <select v-model="l.approver_role">
                 <option value="approver">审批人</option>
+                <option value="cashier">出纳</option>
                 <option value="finance">财务</option>
                 <option value="admin">管理员</option>
               </select></div>

@@ -41,6 +41,22 @@ async function ensureColumn(table, column, ddl) {
   }
 }
 
+async function ensureIndex(table, indexName, ddl) {
+  const rows = await query(
+    `SELECT COUNT(*) c FROM information_schema.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+    [table, indexName]
+  );
+  if (rows[0].c > 0) return;
+  try {
+    await query(`ALTER TABLE ${table} ${ddl}`);
+    console.log(`[migrate] ${table}.${indexName} added`);
+  } catch (e) {
+    // 不阻断启动：历史重复数据需人工裁定后再重建索引，期间提交时查重仍然有效
+    console.error(`[migrate] 无法创建索引 ${table}.${indexName}: ${e.message}（请先清理历史重复数据后重启）`);
+  }
+}
+
 /**
  * 修复所有审批中的历史异常步骤，而不只修当前步骤：
  * 本人审批、审批人/角色同时为空、审批人账号失效，一律跳过；随后重新定位首个有效待办。
@@ -63,6 +79,8 @@ async function repairApprovalSteps() {
 async function migrate() {
   // 旧数据库 role 为 ENUM，新增出纳角色必须同步扩展，否则插入 cashier 会报 Data truncated
   await query("ALTER TABLE user_roles MODIFY COLUMN role ENUM('applicant','approver','cashier','finance','admin') NOT NULL");
+  // 审批级别同样允许按出纳角色审批；已有数据库启动时自动扩展，避免编辑旧流程报 Data truncated
+  await query("ALTER TABLE approval_flow_levels MODIFY COLUMN approver_role ENUM('approver','cashier','finance','admin') NULL COMMENT 'approver_type=role 时，该角色任一成员可审'");
 
   // 申请单：区分 付款申请/报销申请
   await ensureColumn('applications', 'type',
@@ -180,6 +198,34 @@ async function migrate() {
   await query(`UPDATE payments p JOIN payment_transactions t ON t.transaction_no = p.transaction_no
     SET p.transaction_id = t.id WHERE p.transaction_id IS NULL AND p.transaction_no <> ''`);
 
+  // ===== 安全加固 sec-v1：会话吊销、首次改密、发票唯一占用 =====
+  await ensureColumn('users', 'token_version',
+    "token_version INT NOT NULL DEFAULT 0 COMMENT '会话版本：改密/停用/角色变更后递增，旧 token 立即失效'");
+  await ensureColumn('users', 'must_change_password',
+    "must_change_password TINYINT NOT NULL DEFAULT 0 COMMENT '1=首次登录必须修改密码'");
+  await ensureColumn('invoices', 'dedup_key',
+    "dedup_key VARCHAR(40) NULL COMMENT '发票号码唯一占用键；空号或已释放（驳回/撤回）为 NULL'");
+
+  // 回填占用关系：仅有效申请占用发票号，重复的历史号码不占用（由提交时查重继续拦截并需人工裁定）
+  await query('UPDATE invoices SET dedup_key = NULL');
+  const dupNos = await query(
+    "SELECT invoice_no FROM invoices WHERE invoice_no <> '' GROUP BY invoice_no HAVING COUNT(*) > 1"
+  );
+  if (dupNos.length) {
+    console.warn(`[migrate] 发现 ${dupNos.length} 个历史重复发票号码，dedup_key 置空，请人工核查`);
+  }
+  const occupyParams = [];
+  let occupySql = `UPDATE invoices i JOIN applications a ON a.id = i.application_id
+    SET i.dedup_key = i.invoice_no
+    WHERE i.invoice_no <> '' AND a.status NOT IN ('rejected','cancelled')`;
+  if (dupNos.length) {
+    occupySql += ' AND i.invoice_no NOT IN (?)';
+    occupyParams.push(dupNos.map(d => d.invoice_no));
+  }
+  await query(occupySql, occupyParams);
+  await ensureIndex('invoices', 'uk_invoice_dedup', 'ADD UNIQUE KEY uk_invoice_dedup (dedup_key)');
+  await ensureIndex('approval_steps', 'uk_step_order', 'ADD UNIQUE KEY uk_step_order (application_id, step_order)');
+
   await fixLegacyFileNames();
 
   const approvalRepair = await repairApprovalSteps();
@@ -189,6 +235,7 @@ async function migrate() {
   console.log('[migrate] approval self-skip runtime guard: self-skip-runtime-v3');
   console.log('[migrate] flow matching: department-amount-v1');
   console.log('[migrate] payment sheet: payment-sheet-png-v2');
+  console.log('[migrate] security hardening: sec-v1');
 
   console.log('[migrate] done');
 }

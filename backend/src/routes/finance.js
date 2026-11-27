@@ -1,10 +1,10 @@
 const express = require('express');
 const { query, getConn } = require('../db');
-const { authRequired, requireRole } = require('../middleware/auth');
-const { audit } = require('../middleware/audit');
+const { authRequired, requireBusinessRole } = require('../middleware/auth');
+const { auditTx } = require('../middleware/audit');
 
 const router = express.Router();
-router.use(authRequired, requireRole('finance', 'cashier'));
+router.use(authRequired, requireBusinessRole('finance', 'cashier'));
 
 const BASE_SQL = `
   SELECT a.*, u.name AS applicant_name, d.name AS department_name,
@@ -69,20 +69,41 @@ router.get('/queue', async (req, res) => {
 });
 
 // 出纳审核：付款申请与报销申请统一进入 approved（待付款）；驳回必须填原因。
-router.post('/:id/review', requireRole('cashier'), async (req, res) => {
+router.post('/:id/review', requireBusinessRole('cashier'), async (req, res) => {
   const { action, comment } = req.body || {};
-  const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
-  if (!app || app.status !== 'finance_review') return res.status(400).json({ error: '该申请不在待出纳审核环节' });
   if (!['approve', 'reject'].includes(action)) return res.status(400).json({ error: '非法操作' });
   if (action === 'reject' && !(comment || '').trim()) return res.status(400).json({ error: '驳回必须填写原因' });
   const nextStatus = action === 'approve' ? 'approved' : 'rejected';
-  await query(
-    "UPDATE applications SET status=?, finance_comment=?, finished_at=IF(?='rejected', NOW(), finished_at) WHERE id=?",
-    [nextStatus, (comment || '').trim(), nextStatus, app.id]
-  );
-  await audit(req, action === 'approve' ? 'cashier_approve' : 'cashier_reject', 'application', app.id,
-    { app_no: app.app_no, type: app.type, next: nextStatus, comment: (comment || '').trim() });
-  res.json({ ok: true, status: nextStatus });
+  const conn = await getConn();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query('SELECT * FROM applications WHERE id = ? FOR UPDATE', [req.params.id]);
+    const app = rows[0];
+    if (!app || app.status !== 'finance_review') {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请不在待出纳审核环节，可能已被其他人处理，请刷新' });
+    }
+    const [r] = await conn.query(
+      "UPDATE applications SET status=?, finance_comment=?, finished_at=IF(?='rejected', NOW(), finished_at) WHERE id=? AND status='finance_review'",
+      [nextStatus, (comment || '').trim(), nextStatus, app.id]
+    );
+    if (r.affectedRows !== 1) {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请状态已变更，请刷新后再操作' });
+    }
+    if (nextStatus === 'rejected') {
+      await conn.query('UPDATE invoices SET dedup_key = NULL WHERE application_id = ?', [app.id]);
+    }
+    await auditTx(conn, req, action === 'approve' ? 'cashier_approve' : 'cashier_reject', 'application', app.id,
+      { app_no: app.app_no, type: app.type, next: nextStatus, comment: (comment || '').trim() });
+    await conn.commit();
+    res.json({ ok: true, status: nextStatus });
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
 });
 
 function normalizePaidAt(v) {
@@ -144,9 +165,9 @@ async function payApplications(req, res, applicationIds) {
       );
       await conn.query("UPDATE applications SET status='paid' WHERE id=?", [app.id]);
     }
-    await conn.commit();
-    await audit(req, apps.length > 1 ? 'batch_pay' : 'pay', 'payment_transaction', tr.insertId,
+    await auditTx(conn, req, apps.length > 1 ? 'batch_pay' : 'pay', 'payment_transaction', tr.insertId,
       { transaction_no: transactionNo, application_ids: ids, app_nos: apps.map(a => a.app_no), total });
+    await conn.commit();
     res.json({ ok: true, transaction_id: tr.insertId, transaction_no: transactionNo, count: apps.length, total });
   } catch (e) {
     await conn.rollback().catch(() => {});
@@ -159,22 +180,48 @@ async function payApplications(req, res, applicationIds) {
   }
 }
 
-router.post('/batch-pay', requireRole('cashier'), async (req, res) => {
+router.post('/batch-pay', requireBusinessRole('cashier'), async (req, res) => {
   await payApplications(req, res, req.body?.application_ids);
 });
 
-router.post('/:id/pay', requireRole('cashier'), async (req, res) => {
+router.post('/:id/pay', requireBusinessRole('cashier'), async (req, res) => {
   await payApplications(req, res, [Number(req.params.id)]);
 });
 
 // 归档仅财务负责（管理员按系统规则可代办）。发票打印登记功能已按要求删除。
 
-router.post('/:id/archive', requireRole('finance'), async (req, res) => {
-  const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
-  if (!app || app.status !== 'paid') return res.status(400).json({ error: '仅已付款的申请可归档' });
-  await query("UPDATE applications SET status='archived', finished_at=NOW() WHERE id=?", [app.id]);
-  await audit(req, 'archive', 'application', app.id, { app_no: app.app_no });
-  res.json({ ok: true });
+router.post('/:id/archive', requireBusinessRole('finance'), async (req, res) => {
+  const conn = await getConn();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query('SELECT * FROM applications WHERE id = ? FOR UPDATE', [req.params.id]);
+    const app = rows[0];
+    if (!app || app.status !== 'paid') {
+      await conn.rollback();
+      return res.status(409).json({ error: '仅已付款的申请可归档，请刷新列表' });
+    }
+    // 有待财务复核的追加发票时禁止归档，避免归档后台账仍发生变化
+    const [pending] = await conn.query(
+      "SELECT COUNT(*) c FROM invoices WHERE application_id = ? AND append_status = 'pending'", [app.id]);
+    if (Number(pending[0].c) > 0) {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请存在待复核的追加发票，请先处理追加发票复核再归档' });
+    }
+    const [r] = await conn.query(
+      "UPDATE applications SET status='archived', finished_at=NOW() WHERE id=? AND status='paid'", [app.id]);
+    if (r.affectedRows !== 1) {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请状态已变更，请刷新后再操作' });
+    }
+    await auditTx(conn, req, 'archive', 'application', app.id, { app_no: app.app_no });
+    await conn.commit();
+    res.json({ ok: true });
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
 });
 
 router.get('/payments', async (req, res) => {

@@ -14,8 +14,8 @@ router.get('/summary', async (req, res) => {
   const my = Object.fromEntries(myByStatus.map(r => [r.status, r.c]));
 
   let pendingApproval = 0;
-  if (roles.includes('approver') || roles.includes('admin')) {
-    const roleList = roles.filter(r => ['approver', 'finance', 'admin'].includes(r));
+  if (roles.includes('approver') || roles.includes('cashier') || roles.includes('admin')) {
+    const roleList = roles.filter(r => ['approver', 'cashier', 'finance', 'admin'].includes(r));
     const r = await query(
       `SELECT COUNT(*) c FROM approval_steps s
        JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order

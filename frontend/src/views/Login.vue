@@ -44,6 +44,10 @@ async function submit() {
   try {
     const r = await api.post('/auth/login', { username: username.value.trim(), password: password.value });
     store.setAuth(r.token, r.user);
+    if (r.must_change_password) {
+      // 首次登录/管理员重置后：要求立即修改密码，修改成功会自动回到登录页
+      alert('您的密码由管理员设置或为初始密码，请立即修改密码后再使用系统（右上角"修改密码"）。');
+    }
     router.push('/');
   } catch (e) {
     error.value = e.message;

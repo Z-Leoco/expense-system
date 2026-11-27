@@ -7,7 +7,7 @@ const config = require('../config');
 const { query } = require('../db');
 const { authRequired, requireRole } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
-const { recognizeInvoice } = require('../utils/ocr');
+const { recognizeInvoice, toMoney } = require('../utils/ocr');
 const { decodeOriginalName } = require('../utils/upload');
 
 const router = express.Router();
@@ -54,9 +54,11 @@ const upload = multer({
 // 草稿/驳回：正常编辑；审批中/财务审核：追加后随原流程处理；
 // 待付款/已付款/已归档：追加后进入财务“追加发票申请”复核，同意后才正式入单。
 const UPLOAD_EDIT = ['draft', 'rejected'];
-const UPLOAD_APPEND = ['approving', 'finance_review', 'approved', 'paid', 'archived'];
-const IN_FLOW_APPEND = ['approving', 'finance_review'];
-const FINANCE_APPEND = ['approved', 'paid', 'archived'];
+// 已归档申请不允许再追加发票：归档后台账必须保持不可变，更正需另走更正流程
+const UPLOAD_APPEND = ['approving', 'finance_review', 'approved', 'paid'];
+const FINANCE_APPEND = ['approved', 'paid'];
+// 只有草稿/被驳回的申请允许修改或删除发票
+const INVOICE_EDITABLE = ['draft', 'rejected'];
 
 router.post('/upload', upload.single('file'), async (req, res) => {
   const discard = () => req.file ? fs.promises.unlink(req.file.path).catch(() => {}) : Promise.resolve();
@@ -107,19 +109,30 @@ router.post('/upload', upload.single('file'), async (req, res) => {
 
   const needsFinanceReview = appended && FINANCE_APPEND.includes(app.status);
   const appendStatus = needsFinanceReview ? 'pending' : 'none';
-  const r = await query(
-    `INSERT INTO invoices(application_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount,
-       file_path, original_name, file_type, ocr_status, ocr_raw, dup_flag, added_after_submit,
-       append_reason, append_status, append_requested_at)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [
-      app.id, f.invoice_no || '', f.invoice_date || null, f.seller || '', f.buyer || '',
-      f.amount, f.tax_amount, rel, req.file.originalname,
-      path.extname(req.file.originalname).slice(1).toLowerCase(),
-      ocr.status, ocr.raw || '', dup ? 1 : 0, appended,
-      appended ? appendReason : '', appendStatus, appended ? new Date() : null
-    ]
-  );
+  let r;
+  try {
+    r = await query(
+      `INSERT INTO invoices(application_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount,
+         file_path, original_name, file_type, ocr_status, ocr_raw, dup_flag, added_after_submit,
+         append_reason, append_status, append_requested_at, dedup_key)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        app.id, f.invoice_no || '', f.invoice_date || null, f.seller || '', f.buyer || '',
+        toMoney(f.amount), toMoney(f.tax_amount), rel, req.file.originalname,
+        path.extname(req.file.originalname).slice(1).toLowerCase(),
+        ocr.status, ocr.raw || '', dup ? 1 : 0, appended,
+        appended ? appendReason : '', appendStatus, appended ? new Date() : null,
+        // 草稿阶段不占用号码（允许先上传后修正）；提交/追加时占用，唯一索引兜底并发重复
+        appended ? (f.invoice_no || null) : null
+      ]
+    );
+  } catch (e) {
+    if (e.code === 'ER_DUP_ENTRY') {
+      await discard();
+      return res.status(409).json({ error: `发票号码 ${f.invoice_no} 已被其他申请占用，禁止重复上传` });
+    }
+    throw e;
+  }
   await audit(req, needsFinanceReview ? 'request_append_invoice' : (appended ? 'append_invoice' : 'upload_invoice'),
     'application', app.id,
     { file: req.file.originalname, invoice_no: f.invoice_no, ocr: ocr.status, appended,
@@ -131,7 +144,9 @@ router.post('/upload', upload.single('file'), async (req, res) => {
     message: needsFinanceReview
       ? '追加发票申请已提交，待财务复核同意后才会加入该申请'
       : (appended ? '发票已追加，将随当前审批流程一并处理' : '发票已上传'),
-    warning: dup ? '发票号码与其他申请重复，涉嫌重复报销，提交时将被拦截' : null
+    warning: !f.invoice_no
+      ? '未识别到发票号码：提交前必须在发票列表中补录号码，否则该申请无法提交'
+      : (dup ? '发票号码与其他申请重复，涉嫌重复报销，提交时将被拦截' : null)
   });
 });
 
@@ -154,10 +169,13 @@ router.get('/supplements/pending', requireRole('finance', 'admin'), async (req, 
 // 同意追加：发票正式进入申请单，计入发票金额、打包下载等
 router.post('/supplements/:id/approve', requireRole('finance', 'admin'), async (req, res) => {
   const inv = (await query(
-    `SELECT i.*, a.app_no FROM invoices i JOIN applications a ON a.id = i.application_id
+    `SELECT i.*, a.app_no, a.status AS app_status FROM invoices i JOIN applications a ON a.id = i.application_id
      WHERE i.id = ? AND i.append_status = 'pending'`, [req.params.id]
   ))[0];
   if (!inv) return res.status(404).json({ error: '追加发票申请不存在或已处理' });
+  if (inv.app_status === 'archived') {
+    return res.status(409).json({ error: '该申请已归档，不能再变更发票台账' });
+  }
 
   // 防止等待复核期间，同号发票已被其它单据占用
   if (inv.invoice_no) {
@@ -173,11 +191,14 @@ router.post('/supplements/:id/approve', requireRole('finance', 'admin'), async (
     }
   }
 
-  await query(
+  const approved = await query(
     `UPDATE invoices SET append_status='approved', append_reviewed_by=?, append_reviewed_at=NOW(),
-       append_review_comment=?, dup_flag=0 WHERE id=?`,
+       append_review_comment=?, dup_flag=0 WHERE id=? AND append_status='pending'`,
     [req.user.id, String(req.body?.comment || '').trim(), inv.id]
   );
+  if (approved.affectedRows !== 1) {
+    return res.status(409).json({ error: '该追加申请已被其他财务处理，请刷新列表' });
+  }
   await audit(req, 'approve_append_invoice', 'invoice', inv.id,
     { app_no: inv.app_no, invoice_no: inv.invoice_no, reason: inv.append_reason });
   res.json({ ok: true });
@@ -194,7 +215,7 @@ router.post('/supplements/:id/reject', requireRole('finance', 'admin'), async (r
   if (!inv) return res.status(404).json({ error: '追加发票申请不存在或已处理' });
 
   await query('UPDATE expense_items SET invoice_id = NULL WHERE invoice_id = ?', [inv.id]);
-  await query('DELETE FROM invoices WHERE id = ?', [inv.id]);
+  await query("DELETE FROM invoices WHERE id = ? AND append_status = 'pending'", [inv.id]);
   await fs.promises.unlink(path.join(config.uploadDir, inv.file_path)).catch(() => {});
   await audit(req, 'reject_append_invoice', 'application', inv.application_id,
     { app_no: inv.app_no, invoice_no: inv.invoice_no, file: inv.original_name,
@@ -209,11 +230,16 @@ router.put('/:id', async (req, res) => {
   const app = (await query('SELECT * FROM applications WHERE id = ?', [inv.application_id]))[0];
   const isFinance = req.user.roles.some(r => ['finance', 'admin'].includes(r));
   if (app.applicant_id !== req.user.id && !isFinance) return res.status(403).json({ error: '无权修改' });
-  if (['archived', 'cancelled'].includes(app.status)) {
-    return res.status(400).json({ error: '已归档/已撤回的申请不可修改发票信息' });
+  const fullyEditable = INVOICE_EDITABLE.includes(app.status);
+  // 审批中/待出纳：仅财务可修正 OCR 识别字段，发票号码与金额冻结，防止审批后改动关键要素
+  const financeOcrFix = isFinance && ['approving', 'finance_review'].includes(app.status);
+  if (!fullyEditable && !financeOcrFix) {
+    return res.status(409).json({
+      error: '该申请的发票信息已冻结：请在草稿/被驳回状态下修改，付款后如需更正请联系财务走更正流程'
+    });
   }
   const b = req.body || {};
-  const invoiceNo = (b.invoice_no || '').trim();
+  const invoiceNo = fullyEditable ? (b.invoice_no || '').trim() : inv.invoice_no;
   let dup = false;
   if (invoiceNo) {
     const rows = await query(
@@ -223,14 +249,23 @@ router.put('/:id', async (req, res) => {
     );
     dup = rows.length > 0;
   }
+  // 部分更新：未提交的字段保持原值，避免只补录号码时清空 OCR 已识别的其他信息
+  const invoiceDate = b.invoice_date !== undefined ? (b.invoice_date || null) : inv.invoice_date;
+  const seller = b.seller !== undefined ? String(b.seller || '') : inv.seller;
+  const buyer = b.buyer !== undefined ? String(b.buyer || '') : inv.buyer;
+  const amount = fullyEditable
+    ? (b.amount !== undefined ? (b.amount === '' || b.amount === null ? null : toMoney(parseFloat(b.amount))) : inv.amount)
+    : inv.amount;
+  const taxAmount = b.tax_amount !== undefined
+    ? (b.tax_amount === '' || b.tax_amount === null ? null : toMoney(parseFloat(b.tax_amount)))
+    : inv.tax_amount;
   await query(
     'UPDATE invoices SET invoice_no=?, invoice_date=?, seller=?, buyer=?, amount=?, tax_amount=?, dup_flag=? WHERE id=?',
-    [invoiceNo, b.invoice_date || null, b.seller || '', b.buyer || '',
-     b.amount != null && b.amount !== '' ? parseFloat(b.amount) : null,
-     b.tax_amount != null && b.tax_amount !== '' ? parseFloat(b.tax_amount) : null,
-     dup ? 1 : 0, inv.id]
+    [invoiceNo, invoiceDate, seller, buyer, amount, taxAmount, dup ? 1 : 0, inv.id]
   );
-  await audit(req, 'update_invoice', 'invoice', inv.id, { invoice_no: invoiceNo, dup });
+  await audit(req, 'update_invoice', 'invoice', inv.id,
+    { invoice_no: invoiceNo, dup, frozen_fields_kept: fullyEditable ? false : true,
+      before: { invoice_no: inv.invoice_no, amount: inv.amount, seller: inv.seller } });
   res.json({ invoice: (await query('SELECT * FROM invoices WHERE id = ?', [inv.id]))[0] });
 });
 
@@ -240,7 +275,9 @@ router.delete('/:id', async (req, res) => {
   if (!inv) return res.status(404).json({ error: '发票不存在' });
   const app = (await query('SELECT * FROM applications WHERE id = ?', [inv.application_id]))[0];
   if (app.applicant_id !== req.user.id) return res.status(403).json({ error: '无权删除' });
-  if (['archived', 'cancelled'].includes(app.status)) return res.status(400).json({ error: '当前状态不可删除发票' });
+  if (!INVOICE_EDITABLE.includes(app.status)) {
+    return res.status(409).json({ error: '申请已进入审批或付款流程，发票不可删除；如需更正请先撤回或由审批人驳回' });
+  }
   // 清除报销明细行的关联
   await query('UPDATE expense_items SET invoice_id = NULL WHERE invoice_id = ?', [inv.id]);
   await query('DELETE FROM invoices WHERE id = ?', [inv.id]);
@@ -255,17 +292,22 @@ router.get('/search', async (req, res) => {
   const kw = (`${req.query.q || ''}`).trim();
   if (!kw) return res.json({ list: [] });
   const like = `%${kw}%`;
-  const list = await query(
-    `SELECT i.id, i.invoice_no, i.invoice_date, i.seller, i.amount, i.dup_flag, i.print_count,
+  // 数据隔离：财务/出纳/审批人/管理员可全量查重；普通申请人只能查自己申请下的发票
+  const privileged = req.user.roles.some(r => ['finance', 'cashier', 'admin', 'approver'].includes(r));
+  let sql = `SELECT i.id, i.invoice_no, i.invoice_date, i.seller, i.amount, i.dup_flag, i.print_count,
             a.id AS application_id, a.app_no, a.status, u.name AS applicant_name
      FROM invoices i
      JOIN applications a ON a.id = i.application_id
      JOIN users u ON u.id = a.applicant_id
-     WHERE i.invoice_no LIKE ? OR i.seller LIKE ? OR a.app_no LIKE ?
-     ORDER BY i.id DESC LIMIT 100`,
-    [like, like, like]
-  );
-  res.json({ list });
+     WHERE (i.invoice_no LIKE ? OR i.seller LIKE ? OR a.app_no LIKE ?)`;
+  const params = [like, like, like];
+  if (!privileged) {
+    sql += ' AND a.applicant_id = ?';
+    params.push(req.user.id);
+  }
+  sql += ' ORDER BY i.id DESC LIMIT 100';
+  const list = await query(sql, params);
+  res.json({ list, scope: privileged ? 'all' : 'mine' });
 });
 
 module.exports = router;

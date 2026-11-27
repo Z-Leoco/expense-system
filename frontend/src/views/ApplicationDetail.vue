@@ -31,11 +31,11 @@
       </div>
       <p class="mt" v-if="app.reason">事由：{{ app.reason }}</p>
       <p class="mt" v-if="sourceFile">
-        报销源表：<a :href="attUrl(sourceFile) + '&download=1'" target="_blank">📥 {{ sourceFile.original_name }}</a>
+        报销源表：<a href="#" @click.prevent="openAttachment(sourceFile, true)">📥 {{ sourceFile.original_name }}</a>
         <span class="muted">（申请人/审批人/财务/管理员均可下载）</span>
       </p>
       <p class="mt" v-if="canDownloadPackage">
-        <a class="btn btn-sm" :href="zipUrl" target="_blank">🗂️ 一键打包下载发票/报销单</a>
+        <a class="btn btn-sm" href="#" @click.prevent="openZip">🗂️ 一键打包下载发票/报销单</a>
         <span class="muted">发票与{{ app.type === 'expense' ? '费用报销单' : '付款申请书' }}分文件夹保存，发票保留原始上传文件名</span>
       </p>
     </div>
@@ -80,10 +80,10 @@
               <td>{{ it.remark || '-' }}</td>
               <td>
                 <template v-if="it.invoice_id">
-                  <a :href="invUrl(it.invoice_id)" target="_blank">发票 {{ it.invoice_no }}</a>
+                  <a href="#" @click.prevent="openInvoice(it.invoice_id)">发票 {{ it.invoice_no }}</a>
                   <span v-if="it.invoice_dup" class="tag tag-red">重复</span>
                 </template>
-                <a v-else-if="it.attachment_id" :href="attUrl({id: it.attachment_id})" target="_blank">{{ it.attachment_name || '附件' }}</a>
+                <a v-else-if="it.attachment_id" href="#" @click.prevent="openAttachment({id: it.attachment_id})">{{ it.attachment_name || '附件' }}</a>
                 <span v-else class="muted">-</span>
               </td>
             </tr>
@@ -110,10 +110,11 @@
               <td>{{ fmtMoney(inv.amount) }}</td>
               <td>{{ inv.print_count }}</td>
               <td style="white-space:normal;min-width:130px">{{ inv.append_reason || '-' }}</td>
-              <td><a :href="invUrl(inv.id)" target="_blank">{{ inv.original_name }}</a></td>
+              <td><a href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
               <td v-if="canAppend">
-                <button v-if="app.applicant_id === store.user.id && app.status !== 'archived'"
+                <button v-if="app.applicant_id === store.user.id && ['draft','rejected'].includes(app.status)"
                         class="btn btn-sm btn-danger" @click="removeInvoice(inv)">删除</button>
+                <span v-else class="muted">已冻结</span>
               </td>
             </tr>
           </tbody>
@@ -132,7 +133,7 @@
               <td style="white-space:normal">{{ att.original_name }}</td>
               <td>{{ fmtSize(att.file_size) }}</td>
               <td>{{ fmtTime(att.created_at) }}</td>
-              <td><a :href="attUrl(att) + '&download=1'" target="_blank">查看/下载</a></td>
+              <td><a href="#" @click.prevent="openAttachment(att, true)">查看/下载</a></td>
             </tr>
           </tbody>
         </table>
@@ -150,7 +151,7 @@
             <tr v-for="inv in supplements" :key="inv.id">
               <td>{{ inv.invoice_no || '-' }}</td>
               <td>{{ fmtMoney(inv.amount) }}</td>
-              <td><a :href="invUrl(inv.id)" target="_blank">{{ inv.original_name }}</a></td>
+              <td><a href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
               <td style="white-space:normal;min-width:160px">{{ inv.append_reason }}</td>
               <td>{{ fmtTime(inv.append_requested_at) }}</td>
               <td><span class="tag tag-orange">待财务复核</span></td>
@@ -237,6 +238,7 @@ import { api } from '../api';
 import { store, STATUS, ROLE_LABEL, fmtMoney, fmtTime } from '../store';
 import ExpenseSheet from '../components/ExpenseSheet.vue';
 import PaymentSheet from '../components/PaymentSheet.vue';
+import { openFile } from '../fileLink';
 
 const route = useRoute();
 const toast = inject('toast');
@@ -251,15 +253,14 @@ const sheet = ref(null);
 const uploading = ref(false);
 const appendReason = ref('');
 
-const canAppend = computed(() => app.value && ['approving', 'finance_review', 'approved', 'paid', 'archived'].includes(app.value.status));
-const appendNeedsReview = computed(() => app.value && ['approved', 'paid', 'archived'].includes(app.value.status));
+const canAppend = computed(() => app.value && ['approving', 'finance_review', 'approved', 'paid'].includes(app.value.status));
+const appendNeedsReview = computed(() => app.value && ['approved', 'paid'].includes(app.value.status));
 const sourceFile = computed(() => attachments.value.find(a => a.kind === 'source'));
 const otherAttachments = computed(() => attachments.value.filter(a => a.kind === 'other'));
 const canDownloadPackage = computed(() => invoices.value.length > 0 || !!sheet.value?.data);
-const zipUrl = computed(() => `/api/files/application/${app.value?.id}/zip?token=${encodeURIComponent(store.token)}`);
-
-const invUrl = (id) => `/api/files/invoice/${id}?token=${encodeURIComponent(store.token)}`;
-const attUrl = (a) => `/api/files/attachment/${a.id}?token=${encodeURIComponent(store.token)}`;
+const openInvoice = (id) => openFile(`/api/files/invoice/${id}`);
+const openAttachment = (a, download = false) => openFile(`/api/files/attachment/${a.id}`, download);
+const openZip = () => openFile(`/api/files/application/${app.value?.id}/zip`);
 const roleLabel = (r) => ROLE_LABEL[r] || r;
 const skippedLabel = (s) => String(s.comment || '').includes('本人') ? '自审跳过，无需处理' : '审批人不可用，已跳过';
 const assigneeLabel = (s) => {

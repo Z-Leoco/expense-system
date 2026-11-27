@@ -1,4 +1,5 @@
 const express = require('express');
+const jwt = require('jsonwebtoken');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -13,6 +14,17 @@ const { renderApplicationSheetPng } = require('../utils/sheetSvg');
 
 const router = express.Router();
 router.use(authRequired);
+
+// 签发短期文件下载票据（scope=file，仅 GET 可用）。
+// 前端先取票据再拼 URL，正式登录 JWT 不再进入浏览器历史、Referer 与 Nginx access log。
+router.post('/ticket', async (req, res) => {
+  const ticket = jwt.sign(
+    { uid: req.user.id, ver: Number(req.user.token_version || 0), scope: 'file' },
+    config.jwtSecret,
+    { expiresIn: config.fileTicketExpiresIn }
+  );
+  res.json({ ticket, expires_in: config.fileTicketExpiresIn });
+});
 
 const OTHER_LIMIT = 20 * 1024 * 1024;
 const otherStorage = multer.diskStorage({

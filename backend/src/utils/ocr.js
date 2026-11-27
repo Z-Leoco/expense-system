@@ -12,6 +12,11 @@ const config = require('../config');
  *   （可对接腾讯云/阿里云/自建 PaddleOCR HTTP 服务，约定返回 JSON 文本或字段）
  */
 
+// DECIMAL(14,2) 上限；解析结果超出即视为误识别（例如把发票号码/税号当成金额），置空交给人工补录
+const MAX_MONEY = 999999999999.99;
+// 金额必须带 1~2 位小数且整数部分不超过 13 位：发票号码、税号是长整数，不会匹配
+const MONEY = '([\\d,]{1,13}\\.\\d{1,2})';
+
 const RE = {
   // 发票号码：20 位（数电票）或 8 位（纸质/旧版）——长号分支必须在前，避免截断
   invoiceNo: /发票号码[:：\s]*(\d{20}|\d{8})|发票代码[:：\s]*(\d{10,12})/,
@@ -19,12 +24,25 @@ const RE = {
   date: /开票日期[:：\s]*(\d{4})\s*[年\-\/\.]\s*(\d{1,2})\s*[月\-\/\.]\s*(\d{1,2})/,
   seller: /销\s*售\s*方[\s\S]{0,40}?名\s*称[:：\s]*([^\s　<>]{2,60})|销售方名称[:：\s]*([^\s　<>]{2,60})/,
   buyer: /购\s*买\s*方[\s\S]{0,40}?名\s*称[:：\s]*([^\s　<>]{2,60})|购买方名称[:：\s]*([^\s　<>]{2,60})/,
-  total: /价税合计[（(]?大写[)）]?[\s\S]{0,30}?[小写（(]?[)）]?\s*[¥￥]?\s*([\d,]+\.?\d{0,2})|价税合计[\s\S]{0,20}?[¥￥]\s*([\d,]+\.?\d{0,2})|[（(]小写[)）]\s*[¥￥]?\s*([\d,]+\.?\d{0,2})/,
+  total: new RegExp('价税合计[（(]?大写[)）]?[\\s\\S]{0,30}?[小写（(]?[)）]?\\s*[¥￥]\\s*' + MONEY +
+    '|价税合计[\\s\\S]{0,20}?[¥￥]\\s*' + MONEY +
+    '|[（(]小写[)）][\\s\\S]{0,60}?[¥￥]\\s*' + MONEY),
   // 部分税务 PDF 将“（小写）”、大写金额、¥ 和数值拆到不同文本对象，需允许跨行回填。
-  totalDetached: /[（(]\s*小\s*写\s*[)）][\s\S]{0,220}?[¥￥]\s*([\d,]+(?:\.\d{1,2})?)/,
-  totalNearLabel: /价\s*税\s*合\s*计[\s\S]{0,220}?[¥￥]\s*([\d,]+(?:\.\d{1,2})?)/,
-  tax: /合\s*计[\s\S]{0,30}?[¥￥]?[\d,]+\.?\d{0,2}\s+[¥￥]?\s*([\d,]+\.?\d{0,2})/
+  totalDetached: new RegExp('[（(]\\s*小\\s*写\\s*[)）][\\s\\S]{0,220}?[¥￥]\\s*' + MONEY),
+  totalNearLabel: new RegExp('价\\s*税\\s*合\\s*计[\\s\\S]{0,220}?[¥￥]\\s*' + MONEY),
+  // 通用版式：大写金额（如“肆仟圆整”）之后紧跟的小写值就是价税合计
+  totalAfterUpper: new RegExp('[壹贰叁肆伍陆柒捌玖拾佰仟万亿零圆元角分整]{2,40}[\\s\\S]{0,30}?[¥￥]\\s*' + MONEY),
+  // 合计行：两个带小数的货币值并列（¥3773.58¥226.42 或 ¥14709.44 ¥938.88），第二个是税额
+  tax: new RegExp('合\\s*计[\\s\\S]{0,30}?[¥￥]\\s*[\\d,]{1,13}\\.\\d{1,2}\\s+[¥￥]?\\s*' + MONEY),
+  moneyPair: new RegExp('[¥￥]\\s*' + MONEY + '\\s*[¥￥]?\\s*' + MONEY, 'g')
 };
+
+function toMoney(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(String(value).replace(/,/g, ''));
+  if (!Number.isFinite(n) || n < 0 || n > MAX_MONEY) return null;
+  return Math.round(n * 100) / 100;
+}
 
 function pick(re, text, groups) {
   const m = text.match(re);
@@ -73,7 +91,8 @@ function parseText(text) {
   const dm = t.match(RE.date);
   if (dm) result.invoice_date = formatDate(dm[1], dm[2], dm[3]);
   if (!result.invoice_date) {
-    const dates = [...header.matchAll(/(\d{4})\s*[年\-\/\.](\d{1,2})\s*[月\-\/\.](\d{1,2})\s*日?/g)];
+    // 标签与值分离的版式中，全文第一个日期就是开票日期（其余日期只会出现在备注/明细中）
+    const dates = [...t.matchAll(/(\d{4})\s*[年\-\/\.](\d{1,2})\s*[月\-\/\.](\d{1,2})\s*日?/g)];
     for (const match of dates) {
       const value = formatDate(match[1], match[2], match[3]);
       if (value) { result.invoice_date = value; break; }
@@ -84,24 +103,44 @@ function parseText(text) {
   result.buyer = cleanPartyName(pick(RE.buyer, t, [1, 2]));
   const detachedLabels = /发\s*票\s*号\s*码\s*[:：]?\s*开\s*票\s*日\s*期\s*[:：]?/.test(header);
   if (detachedLabels && (!result.seller || !result.buyer)) {
-    const pairs = detachedPartyPairs(header, result.invoice_no);
+    // 值区可能在“项目名称”标签之后（标签全集中在上半部、数值全集中在下半部），在全文找“名称行+税号行”对
+    const pairs = detachedPartyPairs(t, result.invoice_no);
     if (pairs.length >= 2) {
       if (!result.buyer) result.buyer = pairs[0].name;
       if (!result.seller) result.seller = pairs[1].name;
     }
   }
 
+  // 大写金额后的小写值是价税合计最明确的特征，优先于 detached 的远距离回填，
+  // 否则会先撞到合计行的“金额”（如 ¥3773.58）而不是大写后的 ¥4000.00。
   const total = pick(RE.total, t, [1, 2, 3])
+    || pick(RE.totalAfterUpper, t, [1])
     || pick(RE.totalDetached, t, [1]) || pick(RE.totalNearLabel, t, [1]);
-  if (total) {
-    const value = Number(total.replace(/,/g, ''));
-    if (Number.isFinite(value)) result.amount = value;
+  const totalValue = toMoney(total);
+  if (totalValue !== null) result.amount = totalValue;
+
+  // 税额：先按“合计”标签取；失败时在合计区域窗口内找两个货币值，
+  // 校验 金额+税额≈价税合计 才采纳（兼容 ¥ 与数字被打散到不同文本对象的版式）
+  let tax = toMoney(pick(RE.tax, t, [1]));
+  if (tax === null && totalValue !== null) {
+    const pairHit = [...t.matchAll(RE.moneyPair)]
+      .map(m => [toMoney(m[1]), toMoney(m[2])])
+      .find(([a, b]) => a !== null && b !== null && Math.abs(a + b - totalValue) <= 0.011);
+    if (pairHit) tax = pairHit[1];
   }
-  const tax = pick(RE.tax, t, [1]);
-  if (tax) {
-    const value = Number(tax.replace(/,/g, ''));
-    if (Number.isFinite(value)) result.tax_amount = value;
+  if (tax === null && totalValue !== null) {
+    const idx = t.search(/价\s*税\s*合\s*计|合\s*计/);
+    const win = idx >= 0 ? t.slice(Math.max(0, idx - 150), idx + 400) : t;
+    const values = [...win.matchAll(/([\d,]{1,13}\.\d{1,2})/g)]
+      .map(m => toMoney(m[1]))
+      .filter(v => v !== null && v > 0 && v < totalValue);
+    for (let i = 0; i < values.length && tax === null; i++) {
+      for (let j = i + 1; j < values.length; j++) {
+        if (Math.abs(values[i] + values[j] - totalValue) <= 0.011) { tax = values[j]; break; }
+      }
+    }
   }
+  result.tax_amount = tax;
   return result;
 }
 
@@ -171,6 +210,9 @@ async function recognizeInvoice(filePath, originalName) {
         fields = { ...fields, ...Object.fromEntries(Object.entries(r).filter(([k, v]) => v)) };
       }
       const hit = ['invoice_no', 'invoice_date', 'seller', 'amount'].filter(k => fields[k]).length;
+      // 最终出口统一清洗：任何来源（本地解析/外部 OCR）的金额异常都置空，绝不让 MySQL 超范围报错
+      fields.amount = toMoney(fields.amount);
+      fields.tax_amount = toMoney(fields.tax_amount);
       return {
         fields,
         status: hit >= 3 ? 'success' : hit > 0 ? 'partial' : 'manual',
@@ -184,4 +226,4 @@ async function recognizeInvoice(filePath, originalName) {
   }
 }
 
-module.exports = { recognizeInvoice, parseText };
+module.exports = { recognizeInvoice, parseText, toMoney, MAX_MONEY };

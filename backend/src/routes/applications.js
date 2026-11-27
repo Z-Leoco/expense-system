@@ -1,7 +1,7 @@
 const express = require('express');
 const { query, getConn, nextNo } = require('../db');
 const { authRequired } = require('../middleware/auth');
-const { audit } = require('../middleware/audit');
+const { audit, auditTx } = require('../middleware/audit');
 const engine = require('../services/approvalEngine');
 const { normalizePaymentSheet, paymentTitle, applicationToPaymentSheet } = require('../utils/formSheet');
 
@@ -246,6 +246,18 @@ router.post('/:id/submit', async (req, res) => {
     );
   }
 
+  // 空发票号码不得提交：否则查重条件 invoice_no <> '' 会直接跳过，等于获得一张无法查重的发票。
+  // 上传不阻断（OCR 可能识别失败），但提交前必须补录号码。
+  const blankNos = await query(
+    "SELECT id FROM invoices WHERE application_id = ? AND invoice_no = '' AND append_status <> 'pending'",
+    [app.id]
+  );
+  if (blankNos.length) {
+    return res.status(400).json({
+      error: `有 ${blankNos.length} 张发票未填写发票号码，无法查重。请在发票列表中补录发票号码后再提交；收据等非发票凭证请作为普通附件上传`
+    });
+  }
+
   // 本申请内部发票号码查重（兜底：即使绕过上传接口，也不能提交同号发票）
   const internalDups = await query(
     `SELECT invoice_no, COUNT(*) c FROM invoices
@@ -297,15 +309,27 @@ router.post('/:id/submit', async (req, res) => {
       );
     }
     const firstPending = engine.nextPendingStep(steps, app.applicant_id);
+    // 占用发票号码：数据库唯一索引兜底并发重复报销；重复占用会触发 ER_DUP_ENTRY
     await conn.query(
-      "UPDATE applications SET department_id=?, status=?, flow_id=?, current_step=?, submitted_at=NOW(), finished_at=NULL WHERE id=?",
+      "UPDATE invoices SET dedup_key = NULLIF(invoice_no, '') WHERE application_id = ? AND append_status <> 'pending'",
+      [app.id]
+    );
+    const [submitted] = await conn.query(
+      "UPDATE applications SET department_id=?, status=?, flow_id=?, current_step=?, submitted_at=NOW(), finished_at=NULL WHERE id=? AND status IN ('draft','rejected')",
       [departmentId, firstPending ? 'approving' : 'finance_review', flow.id, firstPending ? firstPending.step_order : 0, app.id]
     );
+    if (submitted.affectedRows !== 1) {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请已被提交或状态已变化，请刷新后再操作' });
+    }
+    await auditTx(conn, req, 'submit', 'application', app.id, { app_no: app.app_no, flow: flow.name });
     await conn.commit();
-    await audit(req, 'submit', 'application', app.id, { app_no: app.app_no, flow: flow.name });
     res.json({ ok: true, flow: flow.name, steps });
   } catch (e) {
     await conn.rollback();
+    if (e.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: '发票号码已被其他申请占用，涉嫌重复报销，请核对后再提交' });
+    }
     return res.status(400).json({ error: e.message });
   } finally {
     conn.release();
@@ -314,14 +338,42 @@ router.post('/:id/submit', async (req, res) => {
 
 // 撤回（仅审批中且尚未有任何审批动作）
 router.post('/:id/cancel', async (req, res) => {
-  const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
-  if (!app || app.applicant_id !== req.user.id) return res.status(404).json({ error: '申请不存在' });
-  if (app.status !== 'approving') return res.status(400).json({ error: '仅审批中的申请可撤回' });
-  const acted = await query("SELECT COUNT(*) c FROM approval_steps WHERE application_id = ? AND status <> 'pending'", [app.id]);
-  if (acted[0].c > 0) return res.status(400).json({ error: '已有审批动作，不可撤回' });
-  await query("UPDATE applications SET status='cancelled', finished_at=NOW() WHERE id=?", [app.id]);
-  await audit(req, 'cancel', 'application', app.id, { app_no: app.app_no });
-  res.json({ ok: true });
+  const conn = await getConn();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query('SELECT * FROM applications WHERE id = ? FOR UPDATE', [req.params.id]);
+    const app = rows[0];
+    if (!app || app.applicant_id !== req.user.id) {
+      await conn.rollback();
+      return res.status(404).json({ error: '申请不存在' });
+    }
+    if (app.status !== 'approving') {
+      await conn.rollback();
+      return res.status(409).json({ error: '仅审批中的申请可撤回，当前状态可能已被审批人处理' });
+    }
+    const [acted] = await conn.query(
+      "SELECT COUNT(*) c FROM approval_steps WHERE application_id = ? AND status <> 'pending'", [app.id]);
+    if (acted[0].c > 0) {
+      await conn.rollback();
+      return res.status(400).json({ error: '已有审批动作，不可撤回' });
+    }
+    const [r] = await conn.query(
+      "UPDATE applications SET status='cancelled', finished_at=NOW() WHERE id=? AND status='approving'", [app.id]);
+    if (r.affectedRows !== 1) {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请状态已变化，请刷新后再操作' });
+    }
+    // 撤回释放发票号码占用
+    await conn.query('UPDATE invoices SET dedup_key = NULL WHERE application_id = ?', [app.id]);
+    await auditTx(conn, req, 'cancel', 'application', app.id, { app_no: app.app_no });
+    await conn.commit();
+    res.json({ ok: true });
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
 });
 
 module.exports = router;

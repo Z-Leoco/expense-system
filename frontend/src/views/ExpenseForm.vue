@@ -49,11 +49,14 @@
               <td><input v-model="it.remark" /></td>
               <td>
                 <template v-if="it.invoice_id">
-                  <a :href="invUrl(it.invoice_id)" target="_blank">📄 {{ it.invoice_no || '发票' }}</a>
+                  <a href="#" @click.prevent="openInvoice(it.invoice_id)">📄 发票</a>
+                  <input v-model="it.invoice_no" placeholder="发票号码（必填）" style="width:170px"
+                         @change="saveInvoiceNo(it)" />
                   <button class="btn btn-sm" :disabled="it._uploading" @click="pickFile(idx)">更换</button>
+                  <div v-if="!it.invoice_no" class="tag tag-orange mt">需补录发票号码才能提交</div>
                 </template>
                 <template v-else-if="it.attachment_id">
-                  <a :href="attUrl(it.attachment_id)" target="_blank">📎 {{ it.attachment_name || '附件' }}</a>
+                  <a href="#" @click.prevent="openAttachment(it.attachment_id)">📎 {{ it.attachment_name || '附件' }}</a>
                   <button class="btn btn-sm" :disabled="it._uploading" @click="pickFile(idx)">更换</button>
                 </template>
                 <button v-else class="btn btn-sm btn-primary" :disabled="it._uploading" @click="pickFile(idx)">
@@ -93,6 +96,7 @@ import { api } from '../api';
 import { store, fmtMoney } from '../store';
 import ExpenseSheet from '../components/ExpenseSheet.vue';
 import { blankSheet, mergeSheet } from '../expenseSheet';
+import { openFile } from '../fileLink';
 
 const route = useRoute();
 const router = useRouter();
@@ -112,8 +116,19 @@ const pickIdx = ref(-1);
 let keySeq = 1;
 const total = computed(() => Math.round(items.value.reduce((s, i) => s + (parseFloat(i.amount) || 0), 0) * 100) / 100);
 
-const invUrl = (id) => `/api/files/invoice/${id}?token=${encodeURIComponent(store.token)}`;
-const attUrl = (id) => `/api/files/attachment/${id}?token=${encodeURIComponent(store.token)}`;
+const openInvoice = (id) => openFile(`/api/files/invoice/${id}`);
+const openAttachment = (id) => openFile(`/api/files/attachment/${id}`);
+
+// 补录/修正发票号码：草稿与被驳回状态可改，后端会重新查重
+async function saveInvoiceNo(it) {
+  if (!it.invoice_id) return;
+  try {
+    await api.put(`/invoices/${it.invoice_id}`, { invoice_no: (it.invoice_no || '').trim() });
+    toast('发票号码已保存并重新查重', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
 
 function normItem(it) {
   return { ...it, _key: it.id || `new-${keySeq++}`, _uploading: false,

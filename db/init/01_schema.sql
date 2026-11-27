@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS users (
   phone VARCHAR(30) DEFAULT '',
   department_id INT NULL,
   status TINYINT NOT NULL DEFAULT 1 COMMENT '1启用 0停用',
+  token_version INT NOT NULL DEFAULT 0 COMMENT '会话版本：改密/停用/角色变更后递增，旧 token 立即失效',
+  must_change_password TINYINT NOT NULL DEFAULT 0 COMMENT '1=首次登录必须修改密码',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_user_dept (department_id)
@@ -50,7 +52,7 @@ CREATE TABLE IF NOT EXISTS approval_flow_levels (
   name VARCHAR(100) DEFAULT '',
   approver_type ENUM('user','role','dept_manager') NOT NULL,
   approver_user_id INT NULL COMMENT 'approver_type=user 时指定',
-  approver_role ENUM('approver','finance','admin') NULL COMMENT 'approver_type=role 时，该角色任一成员可审',
+  approver_role ENUM('approver','cashier','finance','admin') NULL COMMENT 'approver_type=role 时，该角色任一成员可审',
   substitute_user_id INT NULL COMMENT '审批人为申请人本人时的指定替代审批人',
   INDEX idx_level_flow (flow_id, level_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -102,7 +104,7 @@ CREATE TABLE IF NOT EXISTS approval_steps (
   comment VARCHAR(500) DEFAULT '',
   acted_at DATETIME NULL,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_step_app (application_id, step_order),
+  UNIQUE KEY uk_step_order (application_id, step_order),
   INDEX idx_step_approver (approver_id, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
@@ -130,7 +132,9 @@ CREATE TABLE IF NOT EXISTS invoices (
   append_review_comment VARCHAR(500) NOT NULL DEFAULT '' COMMENT '追加复核意见/驳回原因',
   print_count INT NOT NULL DEFAULT 0,
   last_printed_at DATETIME NULL,
+  dedup_key VARCHAR(40) NULL COMMENT '发票号码唯一占用键；空号或已释放（驳回/撤回）为 NULL',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_invoice_dedup (dedup_key),
   INDEX idx_invoice_no (invoice_no),
   INDEX idx_invoice_app (application_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

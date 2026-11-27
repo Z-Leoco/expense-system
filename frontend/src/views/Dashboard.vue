@@ -3,7 +3,7 @@
     <div class="grid grid-4 mb">
       <div class="stat"><div class="label">审批中</div><div class="num" style="color:var(--primary)">{{ s.my?.approving || 0 }}</div></div>
       <div class="stat"><div class="label">本月已批金额</div><div class="num">{{ fmtMoney(s.monthTotal) }}</div></div>
-      <div class="stat" v-if="store.hasRole('approver','admin')">
+      <div class="stat" v-if="store.hasRole('approver','cashier','admin')">
         <div class="label">待我审批</div><div class="num" style="color:var(--orange)">{{ s.pendingApproval || 0 }}</div>
       </div>
       <div class="stat" v-if="store.hasRole('cashier','admin')">
@@ -38,7 +38,7 @@
               <td>{{ r.applicant_name }}</td>
               <td>
                 {{ r.invoice_no || '-' }}
-                <div><a :href="invUrl(r.id)" target="_blank">{{ r.original_name }}</a></div>
+                <div><a href="#" @click.prevent="openInvoice(r.id)">{{ r.original_name }}</a></div>
               </td>
               <td>{{ fmtMoney(r.amount) }}</td>
               <td style="white-space:normal;min-width:180px">{{ r.append_reason }}</td>
@@ -80,11 +80,12 @@
 import { ref, onMounted, inject } from 'vue';
 import { api } from '../api';
 import { store, STATUS, fmtMoney, fmtTime } from '../store';
+import { openFile } from '../fileLink';
 
 const toast = inject('toast');
 const s = ref({ my: {}, finance: {}, recent: [] });
 const supplements = ref([]);
-const invUrl = (id) => `/api/files/invoice/${id}?token=${encodeURIComponent(store.token)}`;
+const openInvoice = (id) => openFile(`/api/files/invoice/${id}`);
 
 async function reload() {
   const [summary, pending] = await Promise.all([

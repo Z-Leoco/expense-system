@@ -24,7 +24,8 @@ app.use('/api', rateLimit({
 
 app.get('/api/health', (req, res) => res.json({
   ok: true, ts: Date.now(), approvalFlow: 'self-skip-runtime-v3',
-  flowMatching: 'department-amount-v1', paymentSheet: 'payment-sheet-png-v2'
+  flowMatching: 'department-amount-v1', paymentSheet: 'payment-sheet-png-v2',
+  securityHardening: 'sec-v1'
 }));
 
 app.use('/api/auth', require('./routes/auth'));

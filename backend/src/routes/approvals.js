@@ -1,15 +1,17 @@
 const express = require('express');
 const { query, getConn } = require('../db');
-const { authRequired, requireRole } = require('../middleware/auth');
-const { audit } = require('../middleware/audit');
+const { authRequired, requireBusinessRole } = require('../middleware/auth');
+const { auditTx } = require('../middleware/audit');
 const engine = require('../services/approvalEngine');
 
 const router = express.Router();
-router.use(authRequired, requireRole('approver'));
+// 审批接口同时开放给审批人与出纳；出纳仍可被指定为某一级的审批人。
+// admin 不因管理员身份隐式获得审批权，保持原有岗位隔离。
+router.use(authRequired, requireBusinessRole('approver', 'cashier'));
 
 // 待我审批：指定给我的步骤 + 我具备的角色的角色级步骤，且申请人不是本人
 router.get('/pending', async (req, res) => {
-  const roles = req.user.roles.filter(r => ['approver', 'finance', 'admin'].includes(r));
+  const roles = req.user.roles.filter(r => ['approver', 'cashier', 'finance', 'admin'].includes(r));
   const list = await query(
     `SELECT a.id, a.app_no, a.title, a.amount, a.payee_name, a.submitted_at, a.status, a.type,
             u.name AS applicant_name, d.name AS department_name,
@@ -29,7 +31,7 @@ router.get('/pending', async (req, res) => {
 
 // 待我审批红点计数（规则与 pending 列表一致）
 router.get('/count', async (req, res) => {
-  const roles = req.user.roles.filter(r => ['approver', 'finance', 'admin'].includes(r));
+  const roles = req.user.roles.filter(r => ['approver', 'cashier', 'finance', 'admin'].includes(r));
   const rows = await query(
     `SELECT COUNT(*) c
      FROM approval_steps s
@@ -63,48 +65,61 @@ router.post('/:appId/act', async (req, res) => {
   if (action === 'reject' && !(comment || '').trim()) {
     return res.status(400).json({ error: '驳回必须填写原因' });
   }
-  let app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.appId]))[0];
-  if (!app) return res.status(404).json({ error: '申请不存在' });
-  if (app.status === 'approving') {
-    const repair = await engine.repairApplicationSteps(app);
-    if (repair.changed) app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.appId]))[0];
-  }
-  if (app.status !== 'approving') return res.status(400).json({ error: '该申请已完成审批并进入出纳审核' });
-
-  const steps = await query('SELECT * FROM approval_steps WHERE application_id = ? ORDER BY step_order', [app.id]);
-  const step = engine.currentStep(steps, app.current_step, app.applicant_id);
-  const check = engine.canAct(step, app, req.user);
-  if (!check.ok) return res.status(403).json({ error: check.error });
+  // 运行时自愈在加锁前执行；真正的状态判断与写入全部在同一事务内完成
+  const before = (await query('SELECT * FROM applications WHERE id = ?', [req.params.appId]))[0];
+  if (!before) return res.status(404).json({ error: '申请不存在' });
+  if (before.status === 'approving') await engine.repairApplicationSteps(before);
 
   const conn = await getConn();
   try {
     await conn.beginTransaction();
+    // 行锁：并发审批/撤回/出纳操作必须串行，先到先得
+    const [appRows] = await conn.query('SELECT * FROM applications WHERE id = ? FOR UPDATE', [req.params.appId]);
+    const app = appRows[0];
+    if (!app) { await conn.rollback(); return res.status(404).json({ error: '申请不存在' }); }
+    if (app.status !== 'approving') {
+      await conn.rollback();
+      return res.status(409).json({ error: '该申请不在审批中，可能已被其他人处理或撤回，请刷新' });
+    }
+    const [steps] = await conn.query(
+      'SELECT * FROM approval_steps WHERE application_id = ? ORDER BY step_order FOR UPDATE', [app.id]);
+    const step = engine.currentStep(steps, app.current_step, app.applicant_id);
+    const check = engine.canAct(step, app, req.user);
+    if (!check.ok) { await conn.rollback(); return res.status(403).json({ error: check.error }); }
+
+    const nextStepStatus = action === 'reject' ? 'rejected' : 'approved';
+    const [updated] = await conn.query(
+      "UPDATE approval_steps SET status=?, comment=?, acted_at=NOW() WHERE id=? AND status='pending'",
+      [nextStepStatus, (comment || '').trim(), step.id]
+    );
+    if (updated.affectedRows !== 1) {
+      await conn.rollback();
+      return res.status(409).json({ error: '该审批步骤已被处理，请刷新后再操作' });
+    }
+
     if (action === 'reject') {
       await conn.query(
-        "UPDATE approval_steps SET status='rejected', comment=?, acted_at=NOW() WHERE id=?",
-        [comment.trim(), step.id]
-      );
-      await conn.query(
-        "UPDATE applications SET status='rejected', finished_at=NOW() WHERE id=?",
-        [app.id]
-      );
+        "UPDATE applications SET status='rejected', finished_at=NOW() WHERE id=? AND status='approving'", [app.id]);
+      // 驳回后释放发票号码占用，申请人修正后可重新提交
+      await conn.query('UPDATE invoices SET dedup_key = NULL WHERE application_id = ?', [app.id]);
+      await auditTx(conn, req, 'reject', 'application', app.id,
+        { app_no: app.app_no, step: step.step_name, reason: comment.trim() });
       await conn.commit();
-      await audit(req, 'reject', 'application', app.id, { app_no: app.app_no, step: step.step_name, reason: comment.trim() });
       return res.json({ ok: true, status: 'rejected' });
     }
-    // approve
-    await conn.query("UPDATE approval_steps SET status='approved', comment=?, acted_at=NOW() WHERE id=?", [(comment || '').trim(), step.id]);
+
     const next = engine.nextPendingStep(steps, app.applicant_id, step.step_order);
     if (next) {
-      await conn.query('UPDATE applications SET current_step=? WHERE id=?', [next.step_order, app.id]);
+      await conn.query('UPDATE applications SET current_step=? WHERE id=? AND status=\'approving\'',
+        [next.step_order, app.id]);
+      await auditTx(conn, req, 'approve', 'application', app.id, { app_no: app.app_no, step: step.step_name });
       await conn.commit();
-      await audit(req, 'approve', 'application', app.id, { app_no: app.app_no, step: step.step_name });
       return res.json({ ok: true, status: 'approving', next_step: next.step_name });
     }
-    // 全部级别通过 -> 财务审核
-    await conn.query("UPDATE applications SET status='finance_review' WHERE id=?", [app.id]);
+    // 全部级别通过 -> 出纳审核
+    await conn.query("UPDATE applications SET status='finance_review' WHERE id=? AND status='approving'", [app.id]);
+    await auditTx(conn, req, 'approve_final', 'application', app.id, { app_no: app.app_no, step: step.step_name });
     await conn.commit();
-    await audit(req, 'approve_final', 'application', app.id, { app_no: app.app_no, step: step.step_name });
     res.json({ ok: true, status: 'finance_review' });
   } catch (e) {
     await conn.rollback();

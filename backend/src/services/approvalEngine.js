@@ -203,11 +203,12 @@ function canAct(step, application, user) {
     return { ok: false, error: '不能审批本人提交的申请' };
   }
   if (step.approver_id) {
-    if (!sameId(step.approver_id, user.id) && !user.roles.includes('admin')) {
+    // 指定审批人不可被 admin 隐式代办，避免越权跳过岗位控制
+    if (!sameId(step.approver_id, user.id)) {
       return { ok: false, error: '您不是当前步骤的审批人' };
     }
   } else if (step.role_required) {
-    if (!user.roles.includes(step.role_required) && !user.roles.includes('admin')) {
+    if (!user.roles.includes(step.role_required)) {
       return { ok: false, error: `当前步骤需要「${step.role_required}」角色处理` };
     }
   } else {

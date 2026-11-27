@@ -90,7 +90,12 @@ router.put('/users/:id', requireRole('admin'), async (req, res) => {
   }
   if (b.password) {
     if (b.password.length < 8) return res.status(400).json({ error: '密码至少 8 位' });
-    await query('UPDATE users SET password_hash=? WHERE id=?', [bcrypt.hashSync(b.password, 10), user.id]);
+    await query('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?', [bcrypt.hashSync(b.password, 10), user.id]);
+  }
+  // 角色、启停状态或密码发生变化时，吊销该用户全部旧会话
+  const statusChanged = b.status !== undefined && Number(b.status ? 1 : 0) !== Number(user.status);
+  if (statusChanged || Array.isArray(b.roles) || b.password) {
+    await query('UPDATE users SET token_version = token_version + 1 WHERE id = ?', [user.id]);
   }
   await audit(req, 'update_user', 'user', user.id,
     { old_username: user.username, username, name: b.name ?? user.name });
@@ -111,7 +116,7 @@ router.delete('/users/:id', requireRole('admin'), async (req, res) => {
   ]);
   const used = apps[0].c + steps[0].c + pays[0].c + mgr[0].c;
   if (used > 0) {
-    await query('UPDATE users SET status = 0 WHERE id = ?', [user.id]);
+    await query('UPDATE users SET status = 0, token_version = token_version + 1 WHERE id = ?', [user.id]);
     await audit(req, 'disable_user', 'user', user.id, { username: user.username, reason: '有业务数据，删除改为停用' });
     return res.json({ ok: true, disabled: true, message: `该用户存在 ${used} 条关联业务数据，已改为停用（历史单据保留）` });
   }
@@ -122,7 +127,7 @@ router.delete('/users/:id', requireRole('admin'), async (req, res) => {
 });
 
 // ---------- 部门管理 ----------
-router.get('/departments', async (req, res) => {
+router.get('/departments', requireRole('admin', 'approver'), async (req, res) => {
   const list = await query(
     `SELECT d.*, u.name AS manager_name,
        (SELECT COUNT(*) FROM users x WHERE x.department_id = d.id) AS user_count
@@ -362,8 +367,8 @@ router.get('/audit-logs', requireRole('admin'), async (req, res) => {
   res.json({ list: await query(sql, params) });
 });
 
-// 用户选项（供下拉，所有登录用户可用）
-router.get('/user-options', async (req, res) => {
+// 用户选项（供下拉）：仅系统管理员与审批人可枚举，避免全员拉取公司账号清单
+router.get('/user-options', requireRole('admin', 'approver'), async (req, res) => {
   const list = await query(
     `SELECT u.id, u.name, u.username, d.name AS department_name,
             GROUP_CONCAT(r.role) AS roles
