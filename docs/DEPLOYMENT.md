@@ -135,9 +135,83 @@ docker compose down                                  # 停止（数据保留在 
 **前端改动后浏览器无变化**
 PWA Service Worker 可能缓存旧页面，强制刷新（Ctrl+F5）即可。
 
-## 10. 升级本版本时的说明
+## 10. 升级到 v2.1.0
 
-覆盖代码（保留 `data/`、`.env`）后执行 `docker compose up -d --build`：
+### 10.1 升级前必须完成
+
+1. 安排维护窗口，升级期间暂停填单、审批、付款和归档。
+2. 确认当前目录已有强随机 `JWT_SECRET`，并妥善保留 `.env`。
+3. 执行数据库和附件完整备份，确认文件非空且 SHA256 校验通过：
+
+```bash
+cd /opt/expense-system   # 按实际生产目录调整
+./scripts/backup-now.sh all
+./scripts/verify-backups.sh
+cp .env .env.before-v2.1.0
+```
+
+4. 将 `data/backups/` 中本次备份及 `.env` 额外复制到受控的异地位置。不要只依赖本机副本。
+5. 确认磁盘剩余空间足够重建镜像。全程禁止 `docker compose down -v`，不要删除 `data/mysql`、`data/uploads`、`data/backups` 或 `secrets/`。
+
+### 10.2 使用独立源码包覆盖代码
+
+以下示例假设生产目录为 `/opt/expense-system`，压缩包上传到 `/tmp/expense-system-v2.1.0.zip`。压缩包不包含 `.env`、业务数据、密钥和依赖目录，覆盖时仍应显式排除这些目录：
+
+```bash
+# 停止旧服务；普通 down 不删除宿主机 data/
+cd /opt/expense-system
+docker compose down
+
+# 解压到独立临时目录，不直接覆盖生产目录
+mkdir -p /tmp/expense-system-v2.1.0
+unzip -q /tmp/expense-system-v2.1.0.zip -d /tmp/expense-system-v2.1.0
+
+# 不使用 --delete，保留生产环境中的 .env、data/ 和 secrets/
+rsync -a \
+  --exclude='.env' --exclude='.env.*' --exclude='.env.example' \
+  --exclude='data/' --exclude='secrets/' \
+  /tmp/expense-system-v2.1.0/expense-system/ /opt/expense-system/
+
+# 重建并启动四个容器
+cd /opt/expense-system
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=200 backend
+curl -fsS http://localhost:8080/api/health
+```
+
+> 排除 `.env.example` 是为了避免覆盖生产本地可能修改过的示例配置；首次部署无需此步骤。若没有 `rsync`，应使用等价的非删除式复制命令，逐项保留上述运行时文件。
+
+后端启动会自动执行结构及在途流程迁移。日志出现 `[migrate] done` 后，再检查健康接口包含：
+
+- `flowMatching: "department-amount-hr-v2"`
+- `workflow: "configurable-finance-nodes-v1"`
+- `branchFinance: "branch-isolation-v1"`
+
+### 10.3 自动迁移内容
+
+- 新增 `branch_finance` 角色、人力费用标识、可配置资金节点、实际处理人、财务范围、分公司认领人和多附件字段。
+- 首次升级时，旧流程自动追加“出纳审核 → 出纳付款 → 财务归档”；在途单据补齐后续节点快照，并按升级前状态标记此前已经完成的历史资金环节。
+- `schema_migrations` 会记录本次资金节点迁移。以后管理员删除资金节点是合法配置，重启不会再次自动补回。
+- 数据库初始化目录 `db/init/` 只服务于全新数据库；已有部署依靠后端启动迁移，不要重复手工导入初始化 SQL。
+
+### 10.4 升级后配置与验收
+
+1. 管理员在用户管理中创建分公司财务账号或添加 `branch_finance` 角色，并为账号设置所属部门；同部门即同一分公司的隔离边界。
+2. 在审批流程中配置资金节点：角色级 `branch_finance` 仅允许同部门财务处理；需要跨部门处理时，必须在节点中明确指定人员。
+3. 分别用两个不同分公司的财务账号检查队列、详情和附件下载，确认互不可见；再用总公司出纳/财务确认看不到分公司申请。
+4. 按 `docs/TESTING.md` 的 v2.1.0 清单验证必填、大写封口、人力分流、多发票/多凭证、Excel 合计、可配置节点、分公司付款意见及归档。
+5. 浏览器强制刷新（Ctrl+F5），避免 PWA 继续显示旧版页面。
+
+**回滚注意：** v2.1.0 会修改数据库结构和流程快照。若升级后需要回滚，必须停止写入，并成对恢复旧代码和升级前数据库/附件备份；不能只启动旧代码连接已迁移数据库。恢复备份会覆盖升级后的新增业务数据，执行前应单独留存并评估。
+
+### 10.5 已验证与待服务器验证
+
+交付前已通过前端生产构建、后端语法及全部模块加载检查，完成 31 项核心模块回归和末节点失效专项回归。构建环境没有 Docker，因此真实 MySQL 旧库迁移、四容器健康状态、文件上传下载、浏览器端到端流程和备份恢复仍须在实际服务器验收，不能视为已经部署通过。
+
+## 11. 早期版本历史升级说明
+
+以下是从更早版本升级时仍需了解的兼容性说明：
 
 - 新增 `application_expense_sheets`：图片版费用报销单随报销申请保存；旧独立费用报销单历史表保留，但独立页面和接口已下线；
 - 新增 `payment_transactions` 与 `payments.transaction_id`：交易流水号全局唯一，支持单笔/合并付款；启动迁移会把历史非空流水号纳入查重；

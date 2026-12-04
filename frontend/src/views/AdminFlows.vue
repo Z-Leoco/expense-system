@@ -4,12 +4,14 @@
       <h3 style="margin:0">审批流程配置</h3>
       <button class="btn btn-primary btn-sm" @click="openEdit(null)">➕ 新增流程</button>
     </div>
+    <p class="muted mb">普通审批、出纳审核、付款登记和财务归档均为可增删节点，按列表顺序执行。人力费用与普通流程分开匹配。</p>
     <p class="muted mb">先按申请人所属部门匹配，再按金额区间匹配；部门专属流程优先于通用流程。一条流程可绑定多个部门，同一部门可配置多条不重叠金额区间的流程。未绑定部门的流程作为通用兜底。</p>
     <div v-for="f in list" :key="f.id" class="flow-item">
       <div class="flex-between">
         <div>
           <strong>{{ f.name }}</strong>
           <span class="tag" :class="f.enabled ? 'tag-green' : 'tag-gray'" style="margin-left:8px">{{ f.enabled ? '启用' : '停用' }}</span>
+          <span v-if="f.is_hr" class="tag tag-purple" style="margin-left:6px">人力费用流程</span>
           <div class="muted mt"><strong>适用部门：</strong>{{ f.departments?.length ? f.departments.map(d => d.name).join('、') : '通用兜底（未绑定部门）' }}</div>
           <div class="muted">金额区间：{{ f.min_amount }} ~ {{ f.max_amount ?? '不限' }} 元 · 兜底审批人：{{ f.fallback_approver_name || '-' }}</div>
           <div class="muted">
@@ -38,6 +40,7 @@
             </select></div>
           <div class="form-row"><label>金额下限（含）</label><input v-model="editing.min_amount" type="number" /></div>
           <div class="form-row"><label>金额上限（留空不限）</label><input v-model="editing.max_amount" type="number" /></div>
+          <div class="form-row"><label><input type="checkbox" style="width:auto" v-model="editing.is_hr" /> 人力费用审批流程（默认否）</label></div>
         </div>
         <div class="form-row">
           <label>适用部门（可多选；不选则为通用兜底流程）</label>
@@ -59,12 +62,17 @@
             <button class="btn btn-sm btn-danger" @click="editing.levels.splice(i, 1)">移除</button>
           </div>
           <div class="grid grid-2">
+            <div class="form-row"><label>节点类型</label>
+              <select v-model="l.node_type" @change="nodeTypeChanged(l)">
+                <option value="approval">普通审批</option><option value="cashier_review">出纳/分公司财务审核</option>
+                <option value="payment">付款登记</option><option value="archive">财务归档</option>
+              </select></div>
             <div class="form-row"><label>级别名称</label><input v-model="l.name" placeholder="如：部门负责人审批" /></div>
             <div class="form-row"><label>审批人类型</label>
               <select v-model="l.approver_type">
                 <option value="user">指定人员</option>
                 <option value="role">指定角色（任一成员）</option>
-                <option value="dept_manager">申请人部门负责人</option>
+                <option v-if="l.node_type === 'approval'" value="dept_manager">申请人部门负责人</option>
               </select></div>
             <div class="form-row" v-if="l.approver_type === 'user'"><label>审批人</label>
               <select v-model="l.approver_user_id">
@@ -73,10 +81,17 @@
               </select></div>
             <div class="form-row" v-if="l.approver_type === 'role'"><label>所需角色</label>
               <select v-model="l.approver_role">
-                <option value="approver">审批人</option>
-                <option value="cashier">出纳</option>
-                <option value="finance">财务</option>
-                <option value="admin">管理员</option>
+                <template v-if="l.node_type === 'approval'">
+                  <option value="approver">审批人</option><option value="cashier">出纳</option>
+                  <option value="finance">财务</option><option value="branch_finance">分公司财务</option>
+                  <option value="admin">管理员</option>
+                </template>
+                <template v-else-if="l.node_type === 'archive'">
+                  <option value="finance">财务</option><option value="branch_finance">分公司财务</option>
+                </template>
+                <template v-else>
+                  <option value="cashier">出纳</option><option value="branch_finance">分公司财务</option>
+                </template>
               </select></div>
             <div class="form-row"><label>替代审批人（自审跳过时）</label>
               <select v-model="l.substitute_user_id">
@@ -85,7 +100,10 @@
               </select></div>
           </div>
         </div>
-        <button class="btn btn-sm" @click="addLevel">➕ 添加审批级别</button>
+        <button class="btn btn-sm" @click="addLevel('approval')">➕ 普通审批</button>
+        <button class="btn btn-sm" @click="addLevel('cashier_review')">➕ 出纳/分公司审核</button>
+        <button class="btn btn-sm" @click="addLevel('payment')">➕ 付款登记</button>
+        <button class="btn btn-sm" @click="addLevel('archive')">➕ 财务归档</button>
 
         <div class="flex mt">
           <button class="btn" @click="editing = null">取消</button>
@@ -125,20 +143,33 @@ function openEdit(f) {
   editing.value = f
     ? {
         id: f.id, name: f.name, min_amount: f.min_amount, max_amount: f.max_amount,
+        is_hr: !!f.is_hr,
         fallback_approver_id: f.fallback_approver_id, enabledBool: !!f.enabled,
         department_ids: (f.departments || []).map(d => d.id),
         levels: f.levels.map(l => ({
-          name: l.name, approver_type: l.approver_type,
+          name: l.name, node_type: l.node_type || 'approval', approver_type: l.approver_type,
           approver_user_id: l.approver_user_id, approver_role: l.approver_role,
           substitute_user_id: l.substitute_user_id
         }))
       }
-    : { name: '', min_amount: 0, max_amount: null, fallback_approver_id: null, department_ids: [], levels: [newLevel()] };
+    : { name: '', min_amount: 0, max_amount: null, is_hr: false, fallback_approver_id: null, department_ids: [], levels: [newLevel()] };
 }
-function newLevel() {
-  return { name: '', approver_type: 'dept_manager', approver_user_id: null, approver_role: 'approver', substitute_user_id: null };
+function newLevel(type = 'approval') {
+  const defaults = {
+    approval: ['', 'dept_manager', 'approver'], cashier_review: ['出纳审核', 'role', 'cashier'],
+    payment: ['出纳付款登记', 'role', 'cashier'], archive: ['财务归档', 'role', 'finance']
+  }[type] || ['', 'dept_manager', 'approver'];
+  return { name: defaults[0], node_type: type, approver_type: defaults[1], approver_user_id: null,
+    approver_role: defaults[2], substitute_user_id: null };
 }
-function addLevel() { editing.value.levels.push(newLevel()); }
+function addLevel(type) { editing.value.levels.push(newLevel(type)); }
+function nodeTypeChanged(level) {
+  const defaults = newLevel(level.node_type);
+  // 切换节点时同步切换合法岗位默认值，避免把“财务归档”角色残留到付款节点。
+  level.approver_type = defaults.approver_type;
+  level.approver_user_id = null;
+  level.approver_role = defaults.approver_role;
+}
 
 async function save() {
   const e = editing.value;

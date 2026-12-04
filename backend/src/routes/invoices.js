@@ -161,7 +161,9 @@ router.get('/supplements/pending', requireRole('finance', 'admin'), async (req, 
      JOIN applications a ON a.id = i.application_id
      JOIN users u ON u.id = a.applicant_id
      WHERE i.append_status = 'pending'
-     ORDER BY i.append_requested_at ASC, i.id ASC`
+       AND (?=1 OR a.finance_scope='hq' OR a.finance_scope IS NULL)
+     ORDER BY i.append_requested_at ASC, i.id ASC`,
+    [req.user.roles.includes('admin') ? 1 : 0]
   );
   res.json({ list });
 });
@@ -169,10 +171,13 @@ router.get('/supplements/pending', requireRole('finance', 'admin'), async (req, 
 // 同意追加：发票正式进入申请单，计入发票金额、打包下载等
 router.post('/supplements/:id/approve', requireRole('finance', 'admin'), async (req, res) => {
   const inv = (await query(
-    `SELECT i.*, a.app_no, a.status AS app_status FROM invoices i JOIN applications a ON a.id = i.application_id
+    `SELECT i.*, a.app_no, a.status AS app_status, a.finance_scope FROM invoices i JOIN applications a ON a.id = i.application_id
      WHERE i.id = ? AND i.append_status = 'pending'`, [req.params.id]
   ))[0];
   if (!inv) return res.status(404).json({ error: '追加发票申请不存在或已处理' });
+  if (inv.finance_scope === 'branch' && !req.user.roles.includes('admin')) {
+    return res.status(403).json({ error: '总公司财务不能处理分公司申请的追加发票' });
+  }
   if (inv.app_status === 'archived') {
     return res.status(409).json({ error: '该申请已归档，不能再变更发票台账' });
   }
@@ -209,10 +214,13 @@ router.post('/supplements/:id/reject', requireRole('finance', 'admin'), async (r
   const comment = String(req.body?.comment || '').trim();
   if (!comment) return res.status(400).json({ error: '驳回追加发票必须填写驳回原因' });
   const inv = (await query(
-    `SELECT i.*, a.app_no FROM invoices i JOIN applications a ON a.id = i.application_id
+    `SELECT i.*, a.app_no, a.finance_scope FROM invoices i JOIN applications a ON a.id = i.application_id
      WHERE i.id = ? AND i.append_status = 'pending'`, [req.params.id]
   ))[0];
   if (!inv) return res.status(404).json({ error: '追加发票申请不存在或已处理' });
+  if (inv.finance_scope === 'branch' && !req.user.roles.includes('admin')) {
+    return res.status(403).json({ error: '总公司财务不能处理分公司申请的追加发票' });
+  }
 
   await query('UPDATE expense_items SET invoice_id = NULL WHERE invoice_id = ?', [inv.id]);
   await query("DELETE FROM invoices WHERE id = ? AND append_status = 'pending'", [inv.id]);
@@ -228,7 +236,8 @@ router.put('/:id', async (req, res) => {
   const inv = (await query('SELECT * FROM invoices WHERE id = ?', [req.params.id]))[0];
   if (!inv) return res.status(404).json({ error: '发票不存在' });
   const app = (await query('SELECT * FROM applications WHERE id = ?', [inv.application_id]))[0];
-  const isFinance = req.user.roles.some(r => ['finance', 'admin'].includes(r));
+  const isFinance = req.user.roles.includes('admin')
+    || (req.user.roles.includes('finance') && (app.finance_scope || 'hq') === 'hq');
   if (app.applicant_id !== req.user.id && !isFinance) return res.status(403).json({ error: '无权修改' });
   const fullyEditable = INVOICE_EDITABLE.includes(app.status);
   // 审批中/待出纳：仅财务可修正 OCR 识别字段，发票号码与金额冻结，防止审批后改动关键要素
@@ -304,6 +313,9 @@ router.get('/search', async (req, res) => {
   if (!privileged) {
     sql += ' AND a.applicant_id = ?';
     params.push(req.user.id);
+  } else if (!req.user.roles.includes('admin') && req.user.roles.some(r => ['finance', 'cashier'].includes(r))) {
+    // 总公司出纳/财务的查重结果不包含分公司单据；管理员保留全局核查能力。
+    sql += " AND (a.finance_scope='hq' OR a.finance_scope IS NULL)";
   }
   sql += ' ORDER BY i.id DESC LIMIT 100';
   const list = await query(sql, params);

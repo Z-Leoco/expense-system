@@ -26,6 +26,15 @@ async function loadSheet(appId) {
   return row ? { data: parseSheetData(row), updated_at: row.updated_at } : null;
 }
 
+async function attachExpenseFiles(items) {
+  for (const item of items) {
+    item.invoice_files = await query('SELECT * FROM invoices WHERE item_id=? OR id=? ORDER BY id', [item.id, item.invoice_id || 0]);
+    item.voucher_files = await query(`SELECT * FROM attachments
+      WHERE (item_id=? OR id=?) AND kind IN ('voucher','item') ORDER BY id`, [item.id, item.attachment_id || 0]);
+  }
+  return items;
+}
+
 // 我的申请列表
 router.get('/mine', async (req, res) => {
   const { status } = req.query;
@@ -41,15 +50,20 @@ router.get('/:id', async (req, res) => {
   let app = (await query(LIST_SQL + ' WHERE a.id = ?', [req.params.id]))[0];
   if (!app) return res.status(404).json({ error: '申请不存在' });
   const loadSteps = () => query(
-    `SELECT s.*, u.name AS approver_name, ou.name AS original_approver_name
+    `SELECT s.*, u.name AS approver_name, ou.name AS original_approver_name, au.name AS acted_by_name
      FROM approval_steps s
      LEFT JOIN users u ON u.id = s.approver_id
      LEFT JOIN users ou ON ou.id = s.original_approver_id
+     LEFT JOIN users au ON au.id = s.acted_by
      WHERE s.application_id = ? ORDER BY s.step_order`, [app.id]);
   let steps = await loadSteps();
+  const assigned = steps.some(s => engine.sameId(s.approver_id, req.user.id)
+    || engine.sameId(s.acted_by, req.user.id) || engine.sameId(s.original_approver_id, req.user.id));
+  const hqFinance = (app.finance_scope || 'hq') === 'hq'
+    && req.user.roles.some(r => ['cashier', 'finance'].includes(r));
+  const branchFinance = engine.branchFinanceCanAccess(app, steps, req.user);
   const isParty = engine.sameId(app.applicant_id, req.user.id)
-    || req.user.roles.some(r => ['cashier', 'finance', 'admin'].includes(r))
-    || steps.some(s => engine.sameId(s.approver_id, req.user.id));
+    || req.user.roles.includes('admin') || assigned || hqFinance || branchFinance;
   if (!isParty) return res.status(403).json({ error: '无权查看该申请' });
 
   // 运行时自愈：旧版本或异常写入产生的 null/本人 pending，在查看详情时立即跳过并推进。
@@ -82,6 +96,7 @@ router.get('/:id', async (req, res) => {
        LEFT JOIN invoices i ON i.id = e.invoice_id
        LEFT JOIN attachments a ON a.id = e.attachment_id
        WHERE e.application_id = ? ORDER BY e.seq`, [app.id]);
+    await attachExpenseFiles(items);
     sheet = await loadSheet(app.id);
   } else {
     // 升级前的历史付款申请没有随单 JSON，用原有核心字段即时映射，保证详情和打包仍可用。
@@ -141,9 +156,9 @@ router.post('/', async (req, res) => {
     await conn.beginTransaction();
     const appNo = await nextNo('PAY', conn);
     const [r] = await conn.query(
-      `INSERT INTO applications(app_no, applicant_id, department_id, title, amount, reason, payee_name, payee_bank, payee_account, status)
-       VALUES(?,?,?,?,?,?,?,?,?,'draft')`,
-      [appNo, req.user.id, req.user.department_id, title, amount, sheet.reason, sheet.payeeName, sheet.bank, sheet.account]
+      `INSERT INTO applications(app_no, applicant_id, department_id, title, amount, reason, payee_name, payee_bank, payee_account, status, is_hr)
+       VALUES(?,?,?,?,?,?,?,?,?,'draft',?)`,
+      [appNo, req.user.id, req.user.department_id, title, amount, sheet.reason, sheet.payeeName, sheet.bank, sheet.account, b.is_hr ? 1 : 0]
     );
     await conn.query(
       `INSERT INTO application_expense_sheets(application_id, data) VALUES(?,?)
@@ -176,8 +191,8 @@ router.put('/:id', async (req, res) => {
   try {
     await conn.beginTransaction();
     await conn.query(
-      'UPDATE applications SET title=?, amount=?, reason=?, payee_name=?, payee_bank=?, payee_account=? WHERE id=?',
-      [title, amount, sheet.reason, sheet.payeeName, sheet.bank, sheet.account, app.id]
+      'UPDATE applications SET title=?, amount=?, reason=?, payee_name=?, payee_bank=?, payee_account=?, is_hr=? WHERE id=?',
+      [title, amount, sheet.reason, sheet.payeeName, sheet.bank, sheet.account, req.body?.is_hr ? 1 : 0, app.id]
     );
     await conn.query(
       `INSERT INTO application_expense_sheets(application_id, data) VALUES(?,?)
@@ -203,21 +218,29 @@ router.post('/:id/submit', async (req, res) => {
 
   // 报销申请：每行明细必须至少有 1 个发票/凭证附件（发票 OCR 查重，收据等仅作附件）
   if (app.type === 'expense') {
-    const missing = await query(
-      `SELECT seq FROM expense_items
-       WHERE application_id = ? AND invoice_id IS NULL AND attachment_id IS NULL
-       ORDER BY seq`, [app.id]
-    );
-    if (missing.length) {
-      return res.status(400).json({
-        error: `第 ${missing.map(m => m.seq).join('、')} 行明细尚未上传发票/凭证，报销申请每行都必须上传附件`
-      });
-    }
+    const fileRows = await query(`SELECT e.id, e.seq, e.invoiced_amount, e.uninvoiced_amount,
+      (SELECT COUNT(*) FROM invoices i WHERE i.item_id=e.id OR i.id=e.invoice_id) AS invoice_count,
+      (SELECT COUNT(*) FROM attachments x WHERE (x.item_id=e.id OR x.id=e.attachment_id)
+        AND x.kind IN ('voucher','item')) AS voucher_count
+      FROM expense_items e WHERE e.application_id=? ORDER BY e.seq`, [app.id]);
+    const missingInvoice = fileRows.filter(r => Number(r.invoiced_amount) > 0 && !Number(r.invoice_count));
+    const missingVoucher = fileRows.filter(r => Number(r.uninvoiced_amount) > 0 && !Number(r.voucher_count));
+    const missingAny = fileRows.filter(r => !(Number(r.invoiced_amount) > 0) && !(Number(r.uninvoiced_amount) > 0)
+      && !Number(r.invoice_count) && !Number(r.voucher_count));
+    if (missingInvoice.length) return res.status(400).json({
+      error: `第 ${missingInvoice.map(r => r.seq).join('、')} 行填写了有发票金额，必须上传 PDF 发票` });
+    if (missingVoucher.length) return res.status(400).json({
+      error: `第 ${missingVoucher.map(r => r.seq).join('、')} 行填写了无发票金额，必须上传凭证` });
+    if (missingAny.length) return res.status(400).json({
+      error: `第 ${missingAny.map(r => r.seq).join('、')} 行未上传发票或凭证` });
     const sheetRow = (await query('SELECT data FROM application_expense_sheets WHERE application_id = ?', [app.id]))[0];
     const sheet = sheetRow ? (typeof sheetRow.data === 'string' ? JSON.parse(sheetRow.data) : sheetRow.data) : null;
     const hasSheetRow = sheet?.rows?.some(r => String(r.purpose || '').trim() && Number(r.amount) > 0);
     if (!sheet || !String(sheet.dept || '').trim() || !hasSheetRow) {
       return res.status(400).json({ error: '请填写随单费用报销单：报销部门及至少一行用途和有效金额为必填' });
+    }
+    if (!String(sheet?.sig?.applicant || '').trim() || !String(sheet?.sig?.receiver || '').trim()) {
+      return res.status(400).json({ error: '费用报销单的“报销人”和“领款人”均为必填项，请填写后再提交审批' });
     }
   }
 
@@ -228,6 +251,9 @@ router.post('/:id/submit', async (req, res) => {
     const amount = parseFloat(sheet.amount);
     if (!(amount > 0) || amount > 9999999.99 || !sheet.payeeName) {
       return res.status(400).json({ error: '付款申请书的收款单位和合计金额为必填项，合计金额不能超过 9,999,999.99 元' });
+    }
+    if (!String(sheet.sig?.maker || '').trim()) {
+      return res.status(400).json({ error: '付款申请书的“制单”为必填项，请填写后再提交审批' });
     }
     app.title = paymentTitle(sheet);
     app.amount = amount;
@@ -286,10 +312,12 @@ router.post('/:id/submit', async (req, res) => {
 
   // 匹配审批流程：申请人当前所属部门优先，其次按金额区间；无部门专属匹配时才用通用流程。
   const departmentId = req.user.department_id ?? app.department_id ?? null;
-  const flow = await engine.findMatchingFlow(departmentId, app.amount);
+  const flow = await engine.findMatchingFlow(departmentId, app.amount, app.is_hr);
   if (!flow) {
     return res.status(400).json({
-      error: '当前申请部门没有匹配该金额的审批流程，请管理员检查流程的适用部门与金额区间'
+      error: app.is_hr
+        ? '当前人力费用申请没有匹配的审批流程，请管理员检查人力费用流程的适用部门与金额区间'
+        : '当前普通申请没有匹配该金额的审批流程，请管理员检查普通流程的适用部门与金额区间'
     });
   }
 
@@ -302,27 +330,29 @@ router.post('/:id/submit', async (req, res) => {
     );
     for (const s of steps) {
       await conn.query(
-        `INSERT INTO approval_steps(application_id, step_order, step_name, approver_id, original_approver_id, role_required, status, comment)
-         VALUES(?,?,?,?,?,?,?,?)`,
-        [app.id, s.step_order, s.step_name, s.approver_id, s.original_approver_id, s.role_required,
+        `INSERT INTO approval_steps(application_id, step_order, node_type, step_name, approver_id, original_approver_id, role_required, status, comment)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+        [app.id, s.step_order, s.node_type || 'approval', s.step_name, s.approver_id, s.original_approver_id, s.role_required,
          s.status || 'pending', s.comment || '']
       );
     }
     const firstPending = engine.nextPendingStep(steps, app.applicant_id);
+    const financeScope = await engine.detectFinanceScope(steps);
     // 占用发票号码：数据库唯一索引兜底并发重复报销；重复占用会触发 ER_DUP_ENTRY
     await conn.query(
       "UPDATE invoices SET dedup_key = NULLIF(invoice_no, '') WHERE application_id = ? AND append_status <> 'pending'",
       [app.id]
     );
     const [submitted] = await conn.query(
-      "UPDATE applications SET department_id=?, status=?, flow_id=?, current_step=?, submitted_at=NOW(), finished_at=NULL WHERE id=? AND status IN ('draft','rejected')",
-      [departmentId, firstPending ? 'approving' : 'finance_review', flow.id, firstPending ? firstPending.step_order : 0, app.id]
+      "UPDATE applications SET department_id=?, status=?, flow_id=?, current_step=?, finance_scope=?, branch_owner_id=NULL, submitted_at=NOW(), finished_at=NULL WHERE id=? AND status IN ('draft','rejected')",
+      [departmentId, firstPending ? engine.statusForNode(firstPending.node_type) : 'approved', flow.id,
+       firstPending ? firstPending.step_order : 0, financeScope, app.id]
     );
     if (submitted.affectedRows !== 1) {
       await conn.rollback();
       return res.status(409).json({ error: '该申请已被提交或状态已变化，请刷新后再操作' });
     }
-    await auditTx(conn, req, 'submit', 'application', app.id, { app_no: app.app_no, flow: flow.name });
+    await auditTx(conn, req, 'submit', 'application', app.id, { app_no: app.app_no, flow: flow.name, is_hr: !!app.is_hr, finance_scope: financeScope });
     await conn.commit();
     res.json({ ok: true, flow: flow.name, steps });
   } catch (e) {

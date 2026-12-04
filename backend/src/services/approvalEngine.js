@@ -10,6 +10,10 @@ const { query } = require('../db');
  * 3. 驳回必须填写原因，整单置为 rejected。
  */
 
+function statusForNode(nodeType) {
+  return { approval: 'approving', cashier_review: 'finance_review', payment: 'approved', archive: 'paid' }[nodeType || 'approval'] || 'approving';
+}
+
 function sameId(a, b) {
   return a !== null && a !== undefined && b !== null && b !== undefined && Number(a) === Number(b);
 }
@@ -54,10 +58,12 @@ function normalizeSteps(steps, applicantId) {
 }
 
 // 部门优先、金额其次：部门专属流程存在时不再落入通用流程。
-function selectMatchingFlow(flows, departmentId, amount) {
+function selectMatchingFlow(flows, departmentId, amount, isHr = false) {
   const value = Number(amount);
+  const hr = isHr ? 1 : 0;
   const eligible = flows.filter(flow => {
     if (!flow.enabled || Number(flow.min_amount) > value) return false;
+    if (Number(flow.is_hr ? 1 : 0) !== hr) return false;
     if (flow.max_amount !== null && flow.max_amount !== undefined && Number(flow.max_amount) < value) return false;
     return true;
   });
@@ -77,13 +83,13 @@ function selectMatchingFlow(flows, departmentId, amount) {
   })[0] || null;
 }
 
-async function findMatchingFlow(departmentId, amount) {
+async function findMatchingFlow(departmentId, amount, isHr = false) {
   const rows = await query(
     `SELECT f.*, fd.department_id AS bound_department_id
      FROM approval_flows f
      LEFT JOIN approval_flow_departments fd ON fd.flow_id = f.id
-     WHERE f.enabled = 1 AND f.min_amount <= ? AND (f.max_amount IS NULL OR f.max_amount >= ?)
-     ORDER BY f.id`, [amount, amount]
+     WHERE f.enabled = 1 AND f.is_hr = ? AND f.min_amount <= ? AND (f.max_amount IS NULL OR f.max_amount >= ?)
+     ORDER BY f.id`, [isHr ? 1 : 0, amount, amount]
   );
   const byId = new Map();
   for (const row of rows) {
@@ -93,7 +99,7 @@ async function findMatchingFlow(departmentId, amount) {
     }
     if (row.bound_department_id) byId.get(row.id).department_ids.push(row.bound_department_id);
   }
-  return selectMatchingFlow([...byId.values()], departmentId, amount);
+  return selectMatchingFlow([...byId.values()], departmentId, amount, isHr);
 }
 
 async function activeUserId(userId) {
@@ -168,7 +174,8 @@ async function buildSteps(appId, applicant, flow) {
     if ((approverId && sameId(approverId, applicant.id)) || (!approverId && !roleRequired)) {
       steps.push({
         step_order: level.level_order,
-        step_name: level.name || `第 ${level.level_order} 级审批`,
+        node_type: level.node_type || 'approval',
+        step_name: level.name || `第 ${level.level_order} 级`,
         approver_id: null,
         original_approver_id: originalApproverId,
         role_required: null,
@@ -181,7 +188,8 @@ async function buildSteps(appId, applicant, flow) {
     }
     steps.push({
       step_order: level.level_order,
-      step_name: level.name || `第 ${level.level_order} 级审批`,
+      node_type: level.node_type || 'approval',
+      step_name: level.name || `第 ${level.level_order} 级`,
       approver_id: approverId,
       original_approver_id: originalApproverId,
       role_required: roleRequired,
@@ -217,10 +225,53 @@ function canAct(step, application, user) {
   return { ok: true };
 }
 
+// 判断流程是否属于分公司财务：任一资金节点指定分公司财务角色或持该角色的人员。
+async function detectFinanceScope(steps) {
+  const ids = [...new Set(steps.filter(s => (s.node_type || 'approval') !== 'approval' && s.approver_id)
+    .map(s => Number(s.approver_id)).filter(Boolean))];
+  if (steps.some(s => (s.node_type || 'approval') !== 'approval' && s.role_required === 'branch_finance')) return 'branch';
+  if (!ids.length) return 'hq';
+  const rows = await query("SELECT DISTINCT user_id FROM user_roles WHERE role='branch_finance' AND user_id IN (?)", [ids]);
+  return rows.length ? 'branch' : 'hq';
+}
+
+// 分公司财务隔离：角色级节点只开放给本部门（即所属分公司）的财务；
+// 跨部门处理必须在资金节点明确指定人员。认领后仅认领人可继续查看和处理。
+function branchFinanceCanAccess(app, steps, user) {
+  if (!app || app.finance_scope !== 'branch' || !user.roles.includes('branch_finance')) return false;
+  if (app.branch_owner_id) return sameId(app.branch_owner_id, user.id);
+  return (steps || []).some(step => {
+    if ((step.node_type || 'approval') === 'approval') return false;
+    if (sameId(step.approver_id, user.id) || sameId(step.acted_by, user.id)) return true;
+    return !step.approver_id && step.role_required === 'branch_finance'
+      && !!user.department_id && sameId(app.department_id, user.department_id);
+  });
+}
+
+// 所有节点共用同一推进器：下一节点决定状态；没有归档节点的流程完成后保持 paid/approved，不隐式补节点。
+async function advanceWorkflow(conn, app, steps, actedStep) {
+  const next = nextPendingStep(steps, app.applicant_id, actedStep.step_order);
+  if (next) {
+    const status = statusForNode(next.node_type);
+    await conn.query(
+      'UPDATE applications SET status=?, current_step=?, finished_at=NULL WHERE id=? AND status=?',
+      [status, next.step_order, app.id, app.status]
+    );
+    return { next, status };
+  }
+  const status = actedStep.node_type === 'archive' ? 'archived'
+    : actedStep.node_type === 'payment' ? 'paid' : 'approved';
+  await conn.query(
+    'UPDATE applications SET status=?, current_step=0, finished_at=NOW() WHERE id=? AND status=?',
+    [status, app.id, app.status]
+  );
+  return { next: null, status };
+}
+
 // 单张申请的运行时自愈：启动迁移、详情查看和审批动作共用同一套逻辑。
 async function repairApplicationSteps(app) {
   const result = { skipped: 0, advanced: 0, completed: 0, changed: false };
-  if (!app || app.status !== 'approving') return result;
+  if (!app || !['approving','finance_review','approved','paid'].includes(app.status)) return result;
   const steps = await query(
     `SELECT s.*, au.id AS active_approver_id
      FROM approval_steps s
@@ -258,17 +309,27 @@ async function repairApplicationSteps(app) {
     result.changed = true;
   }
 
-  const next = nextPendingStep(steps, app.applicant_id);
+  // 当前有效节点优先，绝不因历史补建/残留的更早 pending 把申请倒退。
+  // 仅当前节点无效时才向后寻找下一节点。
+  const current = steps.find(s => sameId(s.step_order, app.current_step) && isActionableStep(s, app.applicant_id));
+  const next = current || nextPendingStep(steps, app.applicant_id, Number(app.current_step) || 0);
   if (next) {
-    if (!sameId(app.current_step, next.step_order)) {
-      await query('UPDATE applications SET current_step=? WHERE id=?', [next.step_order, app.id]);
+    const status = statusForNode(next.node_type);
+    if (!sameId(app.current_step, next.step_order) || app.status !== status) {
+      await query('UPDATE applications SET current_step=?, status=? WHERE id=?', [next.step_order, status, app.id]);
       result.advanced = 1;
       result.changed = true;
     }
   } else {
-    await query("UPDATE applications SET status='finance_review', current_step=0 WHERE id=? AND status='approving'", [app.id]);
-    result.completed = 1;
-    result.changed = true;
+    // 末环节处理人被停用或历史节点失效时，按“跳过该节点”完成当前流程，
+    // 不能保留指向 skipped 节点的 current_step，否则单据会从所有待办中消失。
+    const finalStatus = app.status === 'approving' || app.status === 'finance_review' ? 'approved' : app.status;
+    if (Number(app.current_step) !== 0 || app.status !== finalStatus) {
+      await query('UPDATE applications SET status=?, current_step=0, finished_at=NOW() WHERE id=? AND status=?',
+        [finalStatus, app.id, app.status]);
+      result.completed = 1;
+      result.changed = true;
+    }
   }
   return result;
 }
@@ -276,5 +337,6 @@ async function repairApplicationSteps(app) {
 module.exports = {
   buildSteps, currentStep, canAct, repairApplicationSteps,
   sameId, isActionableStep, nextPendingStep, normalizeSteps,
-  selectMatchingFlow, findMatchingFlow
+  selectMatchingFlow, findMatchingFlow,
+  statusForNode, detectFinanceScope, branchFinanceCanAccess, advanceWorkflow
 };

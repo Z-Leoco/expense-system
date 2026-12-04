@@ -1,7 +1,10 @@
 <template>
   <div>
     <div class="card">
-      <h3>付款申请书（随本申请一起提交审批）</h3>
+      <div class="flex-between mb">
+        <h3 style="margin:0">付款申请书（随本申请一起提交审批）</h3>
+        <label class="hr-toggle"><input v-model="isHr" type="checkbox" /> 人力费用</label>
+      </div>
       <p class="muted mb">年/月/日自动填入当天且不可修改；合计金额与 9 位金额大写自动联动，其他选框均可填写。</p>
       <PaymentSheet v-model="sheet" />
     </div>
@@ -83,6 +86,7 @@ const toast = inject('toast');
 const appId = ref(null);
 const isEdit = computed(() => !!route.params.id);
 const sheet = ref(blankPaymentSheet());
+const isHr = ref(false);
 const invoices = ref([]);
 const attachments = ref([]);
 const saving = ref(false);
@@ -97,6 +101,7 @@ const payload = computed(() => ({
   payee_bank: sheet.value.bank,
   payee_account: sheet.value.account,
   reason: sheet.value.reason,
+  is_hr: isHr.value,
   sheet: sheet.value
 }));
 const otherAttachments = computed(() => attachments.value.filter(a => a.kind === 'other'));
@@ -112,6 +117,7 @@ onMounted(async () => {
     const r = await api.get(`/applications/${route.params.id}`);
     const a = r.application;
     appId.value = a.id;
+    isHr.value = !!a.is_hr;
     sheet.value = mergePaymentSheet(r.sheet?.data || {}, a);
     invoices.value = r.invoices.map(i => ({ ...i, invoice_date: i.invoice_date ? String(i.invoice_date).slice(0, 10) : '' }));
     attachments.value = r.attachments || [];
@@ -141,6 +147,10 @@ async function save(submit) {
   try {
     const id = await ensureSaved();
     if (!submit) { toast('草稿及付款申请书已保存'); router.push('/my'); return; }
+    if (!String(sheet.value.sig.maker || '').trim()) {
+      toast('付款申请书的“制单”为必填项，请填写后再提交审批', 'err');
+      return;
+    }
     if (!invoices.value.length && !confirm('未上传发票附件（非必选），确定直接提交审批？')) return;
     await api.post(`/applications/${id}/submit`);
     toast('已提交审批');
@@ -240,6 +250,8 @@ function fmtSize(bytes) {
 
 <style scoped>
 .invoice-item, .attachment-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+.hr-toggle { display:flex; align-items:center; gap:7px; font-weight:600; color:var(--primary); white-space:nowrap; }
+.hr-toggle input { width:auto; }
 .invoice-item.dup { border-color: #fca5a5; background: #fff5f5; }
 .attachment-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 </style>

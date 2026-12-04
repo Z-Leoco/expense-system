@@ -24,18 +24,18 @@ app.use('/api', rateLimit({
 
 app.get('/api/health', (req, res) => res.json({
   ok: true, ts: Date.now(), approvalFlow: 'self-skip-runtime-v3',
-  flowMatching: 'department-amount-v1', paymentSheet: 'payment-sheet-png-v2',
+  flowMatching: 'department-amount-hr-v2', workflow: 'configurable-finance-nodes-v1', branchFinance: 'branch-isolation-v1', paymentSheet: 'payment-sheet-png-v2',
   securityHardening: 'sec-v1'
 }));
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/applications', require('./routes/applications'));
 app.use('/api/expense', require('./routes/expense'));
-app.use('/api/approvals', require('./routes/approvals'));
+app.use('/api/approvals', require('./routes/approvals-v2'));
 app.use('/api/invoices', require('./routes/invoices'));
 app.use('/api/files', require('./routes/files'));
 app.use('/api/finance', require('./routes/finance'));
-app.use('/api/admin', require('./routes/admin'));
+app.use('/api/admin', require('./routes/admin-v2'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/backups', require('./routes/backups'));
 

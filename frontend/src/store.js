@@ -42,7 +42,7 @@ export const STATUS = {
 };
 
 export const ROLE_LABEL = {
-  applicant: '申请人', approver: '审批人', cashier: '出纳', finance: '财务', admin: '管理员'
+  applicant: '申请人', approver: '审批人', cashier: '出纳', finance: '财务', branch_finance: '分公司财务', admin: '管理员'
 };
 
 export function fmtMoney(v) {

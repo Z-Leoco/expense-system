@@ -21,7 +21,7 @@ function paymentSlotsFromAmount(value) {
   const cents = Math.round(n * 100);
   const yuan = Math.floor(cents / 100);
   const digits = String(yuan).padStart(7, '0').split('');
-  const cells = Array(9).fill('');
+  const cells = Array(9).fill('⊗');
   let started = false;
   for (let i = 0; i < 7; i++) {
     const digit = Number(digits[i]);
@@ -39,7 +39,7 @@ function expenseSlotsFromAmount(value) {
   const n = Math.max(0, Math.min(999999.99, Math.round((Number(value) || 0) * 100) / 100));
   const cents = Math.round(n * 100), yuan = Math.floor(cents / 100);
   const digits = String(yuan).padStart(6, '0').split('');
-  const cells = Array(8).fill('');
+  const cells = Array(8).fill('⊗');
   let started = false;
   for (let i = 0; i < 6; i++) {
     const digit = Number(digits[i]);
@@ -76,7 +76,7 @@ function normalizePaymentSheet(raw) {
   const d = raw && typeof raw === 'object' ? raw : {};
   const amount = text(d.amount, 30);
   const amountNumber = Number(amount);
-  const validAmount = amount !== '' && Number.isFinite(amountNumber) ? amount : '';
+  const validAmount = amount !== '' && Number.isFinite(amountNumber) ? amountNumber.toFixed(2) : '';
   return {
     formType: 'payment', ...dateParts(),
     serialPrefix: text(d.serialPrefix, 30), serialNo: text(d.serialNo, 30),

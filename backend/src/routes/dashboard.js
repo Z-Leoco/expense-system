@@ -1,6 +1,7 @@
 const express = require('express');
 const { query } = require('../db');
 const { authRequired } = require('../middleware/auth');
+const { activeCondition } = require('./finance');
 
 const router = express.Router();
 router.use(authRequired);
@@ -14,8 +15,8 @@ router.get('/summary', async (req, res) => {
   const my = Object.fromEntries(myByStatus.map(r => [r.status, r.c]));
 
   let pendingApproval = 0;
-  if (roles.includes('approver') || roles.includes('cashier') || roles.includes('admin')) {
-    const roleList = roles.filter(r => ['approver', 'cashier', 'finance', 'admin'].includes(r));
+  if (roles.some(r => ['approver', 'cashier', 'finance', 'branch_finance', 'admin'].includes(r))) {
+    const roleList = roles.filter(r => ['approver', 'cashier', 'finance', 'branch_finance', 'admin'].includes(r));
     const r = await query(
       `SELECT COUNT(*) c FROM approval_steps s
        JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order
@@ -27,15 +28,21 @@ router.get('/summary', async (req, res) => {
 
   let finance = { finance_review: 0, approved: 0, paid: 0 };
   let supplementPending = 0;
-  if (roles.includes('cashier') || roles.includes('finance') || roles.includes('admin')) {
-    const rows = await query(
-      "SELECT status, COUNT(*) c FROM applications WHERE status IN ('finance_review','approved','paid') GROUP BY status");
-    finance = { finance_review: 0, approved: 0, paid: 0, ...Object.fromEntries(rows.map(r => [r.status, r.c])) };
+  if (roles.some(r => ['cashier', 'finance', 'branch_finance'].includes(r))) {
+    const branchOnly = roles.includes('branch_finance') && !roles.some(r => ['cashier', 'finance'].includes(r));
+    const financeReq = { user: req.user, query: { workspace: branchOnly ? 'branch' : '' }, body: {} };
+    for (const status of Object.keys(finance)) {
+      const condition = activeCondition(financeReq, status);
+      const row = (await query(`SELECT COUNT(*) c FROM applications a WHERE ${condition.sql}`, condition.params))[0];
+      finance[status] = Number(row.c || 0);
+    }
   }
   if (roles.includes('finance') || roles.includes('admin')) {
-    supplementPending = (await query(
-      "SELECT COUNT(*) c FROM invoices WHERE append_status = 'pending'"
-    ))[0].c;
+    supplementPending = Number((await query(
+      `SELECT COUNT(*) c FROM invoices i JOIN applications a ON a.id=i.application_id
+       WHERE i.append_status='pending' AND (?=1 OR a.finance_scope='hq' OR a.finance_scope IS NULL)`,
+      [roles.includes('admin') ? 1 : 0]
+    ))[0].c || 0);
   }
 
   const recent = await query(

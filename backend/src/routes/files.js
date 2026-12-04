@@ -11,6 +11,7 @@ const { authRequired } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { contentDisposition, decodeOriginalName } = require('../utils/upload');
 const { renderApplicationSheetPng } = require('../utils/sheetSvg');
+const engine = require('../services/approvalEngine');
 
 const router = express.Router();
 router.use(authRequired);
@@ -121,16 +122,17 @@ router.post('/application/:id/other-attachments', otherUploadMiddleware, async (
   });
 });
 
-// 删除付款申请其他附件（仅申请人、草稿/驳回状态）
+// 删除其他附件或报销明细凭证（仅申请人、草稿/驳回状态）
 router.delete('/attachment/:id', async (req, res) => {
-  const att = (await query("SELECT * FROM attachments WHERE id = ? AND kind = 'other'", [req.params.id]))[0];
+  const att = (await query("SELECT * FROM attachments WHERE id = ? AND kind IN ('other','voucher','item')", [req.params.id]))[0];
   if (!att) return res.status(404).json({ error: '附件不存在' });
   const app = (await query('SELECT * FROM applications WHERE id = ?', [att.application_id]))[0];
   if (!app || app.applicant_id !== req.user.id) return res.status(403).json({ error: '无权删除该附件' });
   if (!['draft', 'rejected'].includes(app.status)) return res.status(400).json({ error: '当前状态不可删除附件' });
   await query('DELETE FROM attachments WHERE id = ?', [att.id]);
+  await query('UPDATE expense_items SET attachment_id=NULL WHERE attachment_id=?', [att.id]);
   fs.promises.unlink(path.join(config.uploadDir, att.file_path)).catch(() => {});
-  await audit(req, 'delete_other_attachment', 'attachment', att.id, { app_no: app.app_no, file: att.original_name });
+  await audit(req, 'delete_other_attachment', 'attachment', att.id, { app_no: app.app_no, file: att.original_name, kind: att.kind });
   res.json({ ok: true });
 });
 
@@ -144,10 +146,14 @@ router.get('/application/:id/zip', async (req, res) => {
     "SELECT id, file_path, original_name FROM invoices WHERE application_id = ? AND append_status <> 'pending' ORDER BY id",
     [app.id]
   );
+  const vouchers = await query(
+    `SELECT id, file_path, original_name FROM attachments
+     WHERE application_id=? AND kind IN ('voucher','item') ORDER BY id`, [app.id]
+  );
   const sheetRow = (await query('SELECT data FROM application_expense_sheets WHERE application_id = ?', [app.id]))[0];
   const sheetData = sheetRow ? (typeof sheetRow.data === 'string' ? JSON.parse(sheetRow.data) : sheetRow.data) : null;
   const hasSheet = app.type === 'payment' || !!sheetData;
-  if (!invoices.length && !hasSheet) return res.status(404).json({ error: '该申请没有可打包的发票或单据' });
+  if (!invoices.length && !vouchers.length && !hasSheet) return res.status(404).json({ error: '该申请没有可打包的发票或单据' });
 
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', contentDisposition(`${app.app_no}_发票及单据.zip`, 'attachment'));
@@ -171,6 +177,13 @@ router.get('/application/:id/zip', async (req, res) => {
     invoiceFiles++;
   }
 
+  for (const v of vouchers) {
+    const abs = path.resolve(root, v.file_path);
+    if (!abs.startsWith(root) || !fs.existsSync(abs)) continue;
+    const original = String(v.original_name || path.basename(v.file_path) || '凭证文件').replace(/[\\/\r\n]/g, '_');
+    archive.file(abs, { name: `凭证/${original}` });
+  }
+
   let sheetAdded = false;
   if (hasSheet) {
     const png = await renderApplicationSheetPng(app, sheetData);
@@ -181,17 +194,23 @@ router.get('/application/:id/zip', async (req, res) => {
   }
 
   await audit(req, 'download_invoice_sheet_zip', 'application', app.id,
-    { app_no: app.app_no, invoices: invoices.length, invoice_files: invoiceFiles, sheet: sheetAdded });
+    { app_no: app.app_no, invoices: invoices.length, vouchers: vouchers.length, invoice_files: invoiceFiles, sheet: sheetAdded });
   await archive.finalize();
 });
 
 async function canAccess(app, user) {
   if (!app) return false;
   if (app.applicant_id === user.id) return true;
-  if (user.roles.some(r => ['cashier', 'finance', 'admin'].includes(r))) return true;
+  if (user.roles.includes('admin')) return true;
+  if ((app.finance_scope || 'hq') === 'hq' && user.roles.some(r => ['cashier', 'finance'].includes(r))) return true;
+  if (app.finance_scope === 'branch' && user.roles.includes('branch_finance')) {
+    const financeSteps = await query(
+      'SELECT node_type, approver_id, acted_by, role_required FROM approval_steps WHERE application_id=?', [app.id]);
+    if (engine.branchFinanceCanAccess(app, financeSteps, user)) return true;
+  }
   const rows = await query(
-    'SELECT id FROM approval_steps WHERE application_id = ? AND (approver_id = ? OR original_approver_id = ?) LIMIT 1',
-    [app.id, user.id, user.id]
+    'SELECT id FROM approval_steps WHERE application_id = ? AND (approver_id = ? OR original_approver_id = ? OR acted_by = ?) LIMIT 1',
+    [app.id, user.id, user.id, user.id]
   );
   return rows.length > 0;
 }

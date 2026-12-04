@@ -56,7 +56,14 @@ async function seed() {
     ['默认两级审批流', 0, null, 2]
   );
   await query(
-    "INSERT INTO approval_flow_levels(flow_id, level_order, name, approver_type, approver_user_id, approver_role, substitute_user_id) VALUES (1,1,'部门负责人审批','dept_manager',NULL,NULL,2),(1,2,'总经理审批','user',2,NULL,1)",
+    `INSERT INTO approval_flow_levels
+      (flow_id, level_order, node_type, name, approver_type, approver_user_id, approver_role, substitute_user_id)
+     VALUES
+      (1,1,'approval','部门负责人审批','dept_manager',NULL,NULL,2),
+      (1,2,'approval','总经理审批','user',2,NULL,1),
+      (1,3,'cashier_review','出纳审核','role',NULL,'cashier',NULL),
+      (1,4,'payment','出纳付款登记','role',NULL,'cashier',NULL),
+      (1,5,'archive','财务归档','role',NULL,'finance',NULL)`,
     []
   );
   console.log(`[seed] 演示账号 boss/finance/cashier/demo 已创建，统一初始密码：${demoPassword}（仅本次打印）`);

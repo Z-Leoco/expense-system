@@ -7,7 +7,8 @@ const { audit } = require('../middleware/audit');
 const router = express.Router();
 router.use(authRequired);
 
-const ROLES = ['applicant', 'approver', 'cashier', 'finance', 'admin'];
+const ROLES = ['applicant', 'approver', 'cashier', 'finance', 'branch_finance', 'admin'];
+const NODE_TYPES = ['approval', 'cashier_review', 'payment', 'archive'];
 
 // ---------- 用户管理 ----------
 router.get('/users', requireRole('admin'), async (req, res) => {
@@ -110,7 +111,7 @@ router.delete('/users/:id', requireRole('admin'), async (req, res) => {
 
   const [apps, steps, pays, mgr] = await Promise.all([
     query('SELECT COUNT(*) c FROM applications WHERE applicant_id = ?', [user.id]),
-    query('SELECT COUNT(*) c FROM approval_steps WHERE approver_id = ? OR original_approver_id = ?', [user.id, user.id]),
+    query('SELECT COUNT(*) c FROM approval_steps WHERE approver_id = ? OR original_approver_id = ? OR acted_by = ?', [user.id, user.id]),
     query('SELECT COUNT(*) c FROM payments WHERE operator_id = ?', [user.id]),
     query('SELECT COUNT(*) c FROM departments WHERE manager_id = ?', [user.id])
   ]);
@@ -186,7 +187,7 @@ async function invalidDepartmentIds(ids) {
 }
 
 // 只禁止同一作用域内的重叠：部门专属流程与通用流程允许重叠，部门专属优先。
-async function findFlowRangeConflict({ flowId, minAmount, maxAmount, enabled, departmentIds }) {
+async function findFlowRangeConflict({ flowId, minAmount, maxAmount, enabled, departmentIds, isHr = 0 }) {
   if (!enabled) return null;
   const rows = await query(
     `SELECT f.id, f.name, f.min_amount, f.max_amount, fd.department_id, d.name AS department_name
@@ -200,7 +201,7 @@ async function findFlowRangeConflict({ flowId, minAmount, maxAmount, enabled, de
     if (!flows.has(row.id)) {
       flows.set(row.id, {
         id: row.id, name: row.name, min_amount: row.min_amount, max_amount: row.max_amount,
-        departments: []
+        is_hr: row.is_hr, departments: []
       });
     }
     if (row.department_id) {
@@ -208,6 +209,7 @@ async function findFlowRangeConflict({ flowId, minAmount, maxAmount, enabled, de
     }
   }
   for (const other of flows.values()) {
+    if (Number(other.is_hr || 0) !== Number(isHr || 0)) continue;
     const otherIds = other.departments.map(d => Number(d.id));
     const sharedIds = departmentIds.length
       ? departmentIds.filter(id => otherIds.includes(id))
@@ -274,18 +276,19 @@ router.post('/flows', requireRole('admin'), async (req, res) => {
   const invalidIds = await invalidDepartmentIds(departmentIds);
   if (invalidIds.length) return res.status(400).json({ error: '所选部门不存在，请刷新后重试' });
   const enabled = b.enabled === false ? 0 : 1;
-  const conflict = await findFlowRangeConflict({ flowId: 0, minAmount, maxAmount, enabled, departmentIds });
+  const isHr = b.is_hr ? 1 : 0;
+  const conflict = await findFlowRangeConflict({ flowId: 0, minAmount, maxAmount, enabled, departmentIds, isHr });
   if (conflict) return res.status(409).json({ error: rangeConflictMessage(conflict) });
 
   const r = await query(
-    'INSERT INTO approval_flows(name, min_amount, max_amount, fallback_approver_id, enabled) VALUES(?,?,?,?,?)',
-    [b.name, minAmount, maxAmount, b.fallback_approver_id || null, enabled]
+    'INSERT INTO approval_flows(name, min_amount, max_amount, fallback_approver_id, enabled, is_hr) VALUES(?,?,?,?,?,?)',
+    [b.name, minAmount, maxAmount, b.fallback_approver_id || null, enabled, isHr]
   );
   for (let i = 0; i < b.levels.length; i++) {
     const l = b.levels[i];
     await query(
-      'INSERT INTO approval_flow_levels(flow_id, level_order, name, approver_type, approver_user_id, approver_role, substitute_user_id) VALUES(?,?,?,?,?,?,?)',
-      [r.insertId, i + 1, l.name || '', l.approver_type, l.approver_user_id || null, l.approver_role || null, l.substitute_user_id || null]
+      'INSERT INTO approval_flow_levels(flow_id, level_order, node_type, name, approver_type, approver_user_id, approver_role, substitute_user_id) VALUES(?,?,?,?,?,?,?,?)',
+      [r.insertId, i + 1, NODE_TYPES.includes(l.node_type) ? l.node_type : 'approval', l.name || '', l.approver_type, l.approver_user_id || null, l.approver_role || null, l.substitute_user_id || null]
     );
   }
   await replaceFlowDepartments(r.insertId, departmentIds);
@@ -315,23 +318,24 @@ router.put('/flows/:id', requireRole('admin'), async (req, res) => {
   const invalidIds = await invalidDepartmentIds(departmentIds);
   if (invalidIds.length) return res.status(400).json({ error: '所选部门不存在，请刷新后重试' });
   const enabled = b.enabled === undefined ? Number(flow.enabled) : (b.enabled ? 1 : 0);
-  const conflict = await findFlowRangeConflict({ flowId: flow.id, minAmount, maxAmount, enabled, departmentIds });
+  const isHr = b.is_hr === undefined ? Number(flow.is_hr || 0) : (b.is_hr ? 1 : 0);
+  const conflict = await findFlowRangeConflict({ flowId: flow.id, minAmount, maxAmount, enabled, departmentIds, isHr });
   if (conflict) return res.status(409).json({ error: rangeConflictMessage(conflict) });
 
   const name = b.name ?? flow.name;
   const fallbackApproverId = b.fallback_approver_id !== undefined
     ? (b.fallback_approver_id || null) : flow.fallback_approver_id;
   await query(
-    'UPDATE approval_flows SET name=?, min_amount=?, max_amount=?, fallback_approver_id=?, enabled=? WHERE id=?',
-    [name, minAmount, maxAmount, fallbackApproverId, enabled, flow.id]
+    'UPDATE approval_flows SET name=?, min_amount=?, max_amount=?, fallback_approver_id=?, enabled=?, is_hr=? WHERE id=?',
+    [name, minAmount, maxAmount, fallbackApproverId, enabled, isHr, flow.id]
   );
   if (Array.isArray(b.levels)) {
     await query('DELETE FROM approval_flow_levels WHERE flow_id = ?', [flow.id]);
     for (let i = 0; i < b.levels.length; i++) {
       const l = b.levels[i];
       await query(
-        'INSERT INTO approval_flow_levels(flow_id, level_order, name, approver_type, approver_user_id, approver_role, substitute_user_id) VALUES(?,?,?,?,?,?,?)',
-        [flow.id, i + 1, l.name || '', l.approver_type, l.approver_user_id || null, l.approver_role || null, l.substitute_user_id || null]
+        'INSERT INTO approval_flow_levels(flow_id, level_order, node_type, name, approver_type, approver_user_id, approver_role, substitute_user_id) VALUES(?,?,?,?,?,?,?,?)',
+        [flow.id, i + 1, NODE_TYPES.includes(l.node_type) ? l.node_type : 'approval', l.name || '', l.approver_type, l.approver_user_id || null, l.approver_role || null, l.substitute_user_id || null]
       );
     }
   }

@@ -70,6 +70,8 @@ function parseExpenseWorkbook(filePath) {
     if (typeof seq === 'string' && !/^\d+$/.test(seq.trim())) break; // “合计”等文字行
     const invoiced = (num(cell(`H${r}`)) || 0) + (num(cell(`I${r}`)) || 0);
     const uninvoiced = (num(cell(`J${r}`)) || 0) + (num(cell(`K${r}`)) || 0);
+    const rowAmount = num(cell(`G${r}`));
+    const classifiedAmount = Math.round((invoiced + uninvoiced) * 100) / 100;
     items.push({
       seq: parseInt(seq, 10),
       biz_date: normDate(cell(`B${r}`)),
@@ -77,7 +79,8 @@ function parseExpenseWorkbook(filePath) {
       qty: num(cell(`D${r}`)),
       unit: txt(cell(`E${r}`)),
       price: num(cell(`F${r}`)),
-      amount: num(cell(`G${r}`)),
+      // 某些模板明细“金额”列为空，只填写单价和有/无发票金额；保存时必须保留可用金额，避免总额再次归零。
+      amount: rowAmount ?? (classifiedAmount || num(cell(`F${r}`))),
       invoiced_amount: invoiced ? Math.round(invoiced * 100) / 100 : null,
       uninvoiced_amount: uninvoiced ? Math.round(uninvoiced * 100) / 100 : null,
       remark: txt(cell(`L${r}`))
@@ -85,8 +88,17 @@ function parseExpenseWorkbook(filePath) {
   }
   if (!title) throw new Error('未读取到 A1 主题，请确认使用的是标准报销单模板');
   if (!items.length) throw new Error('A5 起未读取到任何明细行（序号列需有值）');
-  const total = Math.round(items.reduce((s, i) => s + (i.amount || 0), 0) * 100) / 100;
-  return { title, department, applicant, expense_date: expenseDate, items, total };
+  const round = n => Math.round(n * 100) / 100;
+  const declaredTotal = num(cell('G15')) ?? num(cell('H15')); // G15:H15 常为合并单元格
+  const priceTotal = round(items.reduce((s, i) => s + (i.price || 0), 0));
+  const detailTotal = round(items.reduce((s, i) => s + (i.amount || 0), 0));
+  // 用户模板规则：有单价明细时以单价合计为准；G15 仅在与单价合计一致时采用。
+  // 没有单价时保留 G15，最后才回退到明细金额合计，兼容旧模板。
+  const total = priceTotal > 0
+    ? (declaredTotal !== null && Math.abs(declaredTotal - priceTotal) <= 0.011 ? declaredTotal : priceTotal)
+    : (declaredTotal > 0 ? declaredTotal : detailTotal);
+  return { title, department, applicant, expense_date: expenseDate, items, total,
+    total_check: { declared_total: declaredTotal, price_total: priceTotal, detail_total: detailTotal } };
 }
 
 /* ================= multer ================= */
@@ -129,7 +141,6 @@ const uploadItemFile = multer({
   fileFilter: (req, file, cb) => {
     file.originalname = decodeOriginalName(file.originalname);
     const ext = path.extname(file.originalname).toLowerCase();
-    if (!ALLOWED_ITEM_EXT.includes(ext)) return cb(new Error(`不支持的文件类型 ${ext}`));
     cb(null, true);
   }
 });
@@ -143,6 +154,22 @@ async function getOwnedApp(id, user) {
 }
 
 const EDITABLE = ['draft', 'rejected'];
+
+async function getItemFiles(item) {
+  const invoiceFiles = await query(
+    'SELECT * FROM invoices WHERE item_id = ? OR id = ? ORDER BY id', [item.id, item.invoice_id || 0]
+  );
+  const voucherFiles = await query(
+    `SELECT * FROM attachments
+     WHERE (item_id = ? OR id = ?) AND kind IN ('voucher','item') ORDER BY id`,
+    [item.id, item.attachment_id || 0]
+  );
+  return { invoice_files: invoiceFiles, voucher_files: voucherFiles };
+}
+async function attachItemFiles(items) {
+  for (const item of items) Object.assign(item, await getItemFiles(item));
+  return items;
+}
 
 /* ================= 路由 ================= */
 
@@ -186,16 +213,17 @@ router.post('/:id/parse', uploadXlsx.single('file'), async (req, res) => {
   const conn = await getConn();
   try {
     await conn.beginTransaction();
-    // 旧明细的附件引用清理（发票台账保留，附件物理删除）
-    const oldAtts = await conn.query("SELECT * FROM attachments WHERE application_id = ? AND kind = 'item'", [app.id]);
-    await conn.query('DELETE FROM expense_items WHERE application_id = ?', [app.id]);
-    await conn.query("DELETE FROM attachments WHERE application_id = ? AND kind = 'item'", [app.id]);
-    for (const a of oldAtts[0]) fs.promises.unlink(path.join(config.uploadDir, a.file_path)).catch(() => {});
-    // 源文件附件（每个申请保留最新一份）
-    await conn.query("DELETE FROM attachments WHERE application_id = ? AND kind = 'source'", [app.id]);
+    // 重传清单意味着重建全部明细；旧的多发票、多凭证和源表必须一并解除引用。
+    const [oldFiles] = await conn.query(
+      `SELECT file_path FROM invoices WHERE application_id=?
+       UNION SELECT file_path FROM attachments
+       WHERE application_id=? AND kind IN ('item','voucher','source')`, [app.id, app.id]);
+    await conn.query('DELETE FROM invoices WHERE application_id=?', [app.id]);
+    await conn.query("DELETE FROM attachments WHERE application_id=? AND kind IN ('item','voucher','source')", [app.id]);
+    await conn.query('DELETE FROM expense_items WHERE application_id=?', [app.id]);
     await conn.query(
-      "INSERT INTO attachments(application_id, kind, file_path, original_name) VALUES(?, 'source', ?, ?)",
-      [app.id, rel, req.file.originalname]
+      "INSERT INTO attachments(application_id, kind, file_path, original_name, file_size) VALUES(?, 'source', ?, ?, ?)",
+      [app.id, rel, req.file.originalname, req.file.size]
     );
     await conn.query(
       'UPDATE applications SET title=?, declared_department=?, declared_applicant=?, expense_date=?, amount=? WHERE id=?',
@@ -209,10 +237,14 @@ router.post('/:id/parse', uploadXlsx.single('file'), async (req, res) => {
       );
     }
     await conn.commit();
+    for (const f of oldFiles) {
+      fs.promises.unlink(path.join(config.uploadDir, f.file_path)).catch(() => {});
+    }
     await audit(req, 'parse_expense_xlsx', 'application', app.id,
       { file: req.file.originalname, items: parsed.items.length, total: parsed.total });
   } catch (e) {
     await conn.rollback();
+    fs.promises.unlink(req.file.path).catch(() => {});
     throw e;
   } finally {
     conn.release();
@@ -232,17 +264,27 @@ router.put('/:id/items', async (req, res) => {
   if (!items.length) return res.status(400).json({ error: '至少保留一行明细' });
 
   const conn = await getConn();
+  const removedFiles = [];
   try {
     await conn.beginTransaction();
-    // 保留已有行的附件/发票关联：按 id 更新、删除不存在的、插入新增的
+    // 保留已有行的附件/发票关联：按 id 更新、删除不存在的、插入新增的。
     const existing = (await conn.query('SELECT id FROM expense_items WHERE application_id = ?', [app.id]))[0];
-    const keepIds = items.filter(i => i.id).map(i => i.id);
-    const toDelete = existing.filter(e => !keepIds.includes(e.id));
-    for (const d of toDelete) {
-      const [inv] = await conn.query('SELECT invoice_id, attachment_id FROM expense_items WHERE id = ?', [d.id]);
-      if (inv[0].invoice_id) await conn.query('DELETE FROM invoices WHERE id = ?', [inv[0].invoice_id]);
-      if (inv[0].attachment_id) await conn.query('DELETE FROM attachments WHERE id = ?', [inv[0].attachment_id]);
-      await conn.query('DELETE FROM expense_items WHERE id = ?', [d.id]);
+    const keepIds = new Set(items.filter(i => i.id).map(i => Number(i.id)));
+    const toDelete = existing.filter(e => !keepIds.has(Number(e.id)));
+    if (toDelete.length) {
+      const ids = toDelete.map(d => d.id);
+      const invoiceScope = 'application_id=? AND (item_id IN (?) OR id IN (SELECT invoice_id FROM expense_items WHERE id IN (?)))';
+      const attachmentScope = `application_id=? AND kind IN ('item','voucher')
+        AND (item_id IN (?) OR id IN (SELECT attachment_id FROM expense_items WHERE id IN (?)))`;
+      const [files] = await conn.query(
+        `SELECT file_path FROM invoices WHERE ${invoiceScope}
+         UNION SELECT file_path FROM attachments WHERE ${attachmentScope}`,
+        [app.id, ids, ids, app.id, ids, ids]
+      );
+      removedFiles.push(...files.map(f => f.file_path));
+      await conn.query(`DELETE FROM invoices WHERE ${invoiceScope}`, [app.id, ids, ids]);
+      await conn.query(`DELETE FROM attachments WHERE ${attachmentScope}`, [app.id, ids, ids]);
+      await conn.query('DELETE FROM expense_items WHERE application_id=? AND id IN (?)', [app.id, ids]);
     }
     let total = 0;
     for (let i = 0; i < items.length; i++) {
@@ -277,8 +319,11 @@ router.put('/:id/items', async (req, res) => {
       );
     }
     await conn.commit();
+    for (const filePath of new Set(removedFiles)) {
+      fs.promises.unlink(path.join(config.uploadDir, filePath)).catch(() => {});
+    }
     await audit(req, 'save_expense_items', 'application', app.id, { items: items.length, total });
-    res.json({ items: await query('SELECT * FROM expense_items WHERE application_id = ? ORDER BY seq', [app.id]), total,
+    res.json({ items: await attachItemFiles(await query('SELECT * FROM expense_items WHERE application_id = ? ORDER BY seq', [app.id])), total,
       sheet: req.body?.sheet ? normalizeExpenseSheet(req.body.sheet) : null });
   } catch (e) {
     await conn.rollback();
@@ -288,30 +333,48 @@ router.put('/:id/items', async (req, res) => {
   }
 });
 
-// 明细行上传附件：发票类自动 OCR + 查重并挂到发票台账；非发票仅作普通附件
-// 同一申请内或不同申请间出现相同发票号码，均直接 409 拒绝并删除本次上传文件
+// 明细行上传：kind=invoice 仅接受 PDF 并 OCR/查重；kind=voucher 不限格式。
+// 每行发票+凭证最多 20 个、合计不超过 50MB；新文件追加保存，不再替换旧文件。
 router.post('/items/:itemId/file', uploadItemFile.single('file'), async (req, res) => {
   const item = (await query('SELECT * FROM expense_items WHERE id = ?', [req.params.itemId]))[0];
   if (!item) return res.status(404).json({ error: '明细行不存在' });
   const app = await getOwnedApp(item.application_id, req.user);
   if (!app) return res.status(403).json({ error: '无权操作' });
   if (!EDITABLE.includes(app.status)) return res.status(400).json({ error: '当前状态不可上传附件' });
+  if (!req.file) return res.status(400).json({ error: '请选择要上传的文件' });
+
+  const kind = String(req.body?.kind || 'voucher');
+  if (!['invoice', 'voucher'].includes(kind)) {
+    await fs.promises.unlink(req.file.path).catch(() => {});
+    return res.status(400).json({ error: '附件类别无效' });
+  }
+  const ext = path.extname(req.file.originalname).toLowerCase();
+  if (kind === 'invoice' && ext !== '.pdf') {
+    await fs.promises.unlink(req.file.path).catch(() => {});
+    return res.status(400).json({ error: '发票仅支持 .pdf 格式，其他格式请上传为“凭证”' });
+  }
+
+  const existing = await getItemFiles(item);
+  const count = existing.invoice_files.length + existing.voucher_files.length;
+  const used = [...existing.invoice_files, ...existing.voucher_files]
+    .reduce((sum, f) => sum + Number(f.file_size || 0), 0);
+  if (count >= 20 || used + req.file.size > 50 * 1024 * 1024) {
+    await fs.promises.unlink(req.file.path).catch(() => {});
+    return res.status(400).json({
+      error: `第 ${item.seq} 行附件不能超过 20 个且总大小不能超过 50MB（当前 ${count} 个，${Math.round(used / 1024 / 1024 * 100) / 100}MB）`
+    });
+  }
 
   const rel = path.relative(config.uploadDir, req.file.path).replace(/\\/g, '/');
-  const ext = path.extname(req.file.originalname).toLowerCase();
-  const invoiceLike = ['.jpg', '.jpeg', '.png', '.bmp', '.webp', '.pdf', '.ofd'].includes(ext);
-
-  // 先完成新文件的 OCR 和查重；若重复，保留该行旧附件不变
-  let ocr = null;
-  if (invoiceLike) {
-    ocr = await recognizeInvoice(req.file.path, req.file.originalname);
+  if (kind === 'invoice') {
+    const ocr = await recognizeInvoice(req.file.path, req.file.originalname);
     const invoiceNo = ocr.fields.invoice_no;
     if (invoiceNo) {
       const rows = await query(
         `SELECT i.id, i.application_id, a.app_no FROM invoices i
          JOIN applications a ON a.id = i.application_id
-         WHERE i.invoice_no = ? AND a.status NOT IN ('rejected','cancelled') AND i.id <> ?`,
-        [invoiceNo, item.invoice_id || 0]
+         WHERE i.invoice_no = ? AND a.status NOT IN ('rejected','cancelled')`,
+        [invoiceNo]
       );
       if (rows.length) {
         const inCurrent = rows.some(r => r.application_id === app.id);
@@ -320,54 +383,37 @@ router.post('/items/:itemId/file', uploadItemFile.single('file'), async (req, re
         await audit(req, 'reject_duplicate_item_invoice', 'expense_item', item.id,
           { invoice_no: invoiceNo, in_current_application: inCurrent, duplicated_in: apps });
         return res.status(409).json({
-          error: `发票号码 ${invoiceNo} 已存在于${inCurrent ? '本申请的其他明细行' : `申请 ${apps}`}，本次上传未保存。请更换新的发票。`
+          error: `发票号码 ${invoiceNo} 已存在于${inCurrent ? '本申请' : `申请 ${apps}`}，本次上传未保存。`
         });
       }
     }
-  }
-
-  // 新文件确认可保存后，再清理旧附件，避免重复上传失败导致原附件丢失
-  if (item.invoice_id) {
-    const old = (await query('SELECT file_path FROM invoices WHERE id = ?', [item.invoice_id]))[0];
-    await query('DELETE FROM invoices WHERE id = ?', [item.invoice_id]);
-    if (old) await fs.promises.unlink(path.join(config.uploadDir, old.file_path)).catch(() => {});
-  }
-  if (item.attachment_id) {
-    const old = (await query('SELECT file_path FROM attachments WHERE id = ?', [item.attachment_id]))[0];
-    await query('DELETE FROM attachments WHERE id = ?', [item.attachment_id]);
-    if (old) await fs.promises.unlink(path.join(config.uploadDir, old.file_path)).catch(() => {});
-  }
-
-  if (ocr?.fields.invoice_no) {
     const f = ocr.fields;
     const r = await query(
-      `INSERT INTO invoices(application_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount, file_path, original_name, file_type, ocr_status, ocr_raw, dup_flag, added_after_submit)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0,0)`,
-      [app.id, f.invoice_no, f.invoice_date || null, f.seller || '', f.buyer || '', toMoney(f.amount), toMoney(f.tax_amount),
-       rel, req.file.originalname, ext.slice(1), ocr.status, ocr.raw || '']
+      `INSERT INTO invoices(application_id, item_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount,
+        file_path, original_name, file_size, file_type, ocr_status, ocr_raw, dup_flag, added_after_submit)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0)`,
+      [app.id, item.id, f.invoice_no || '', f.invoice_date || null, f.seller || '', f.buyer || '',
+       toMoney(f.amount), toMoney(f.tax_amount), rel, req.file.originalname, req.file.size,
+       'pdf', ocr.status, ocr.raw || '']
     );
-    await query('UPDATE expense_items SET invoice_id = ?, attachment_id = NULL WHERE id = ?', [r.insertId, item.id]);
-    await audit(req, 'upload_item_invoice', 'expense_item', item.id, { invoice_no: f.invoice_no, dup: false });
-    return res.json({
-      item: (await query('SELECT * FROM expense_items WHERE id = ?', [item.id]))[0],
-      invoice: (await query('SELECT * FROM invoices WHERE id = ?', [r.insertId]))[0],
-      is_invoice: true,
-      warning: null
-    });
+    if (!item.invoice_id) await query('UPDATE expense_items SET invoice_id = ? WHERE id = ?', [r.insertId, item.id]);
+    await audit(req, 'upload_item_invoice', 'expense_item', item.id, { invoice_no: f.invoice_no || '', file: req.file.originalname });
+    const updated = (await query('SELECT * FROM expense_items WHERE id = ?', [item.id]))[0];
+    return res.json({ item: { ...updated, ...(await getItemFiles(updated)) },
+      invoice: (await query('SELECT * FROM invoices WHERE id = ?', [r.insertId]))[0], is_invoice: true, warning: null });
   }
 
-  // 非发票：普通附件
   const r = await query(
-    "INSERT INTO attachments(application_id, item_id, kind, file_path, original_name) VALUES(?, ?, 'item', ?, ?)",
-    [app.id, item.id, rel, req.file.originalname]
+    "INSERT INTO attachments(application_id, item_id, kind, file_path, original_name, file_size) VALUES(?, ?, 'voucher', ?, ?, ?)",
+    [app.id, item.id, rel, req.file.originalname, req.file.size]
   );
-  await query('UPDATE expense_items SET attachment_id = ?, invoice_id = NULL WHERE id = ?', [r.insertId, item.id]);
-  await audit(req, 'upload_item_file', 'expense_item', item.id, { file: req.file.originalname });
-  res.json({
-    item: (await query('SELECT * FROM expense_items WHERE id = ?', [item.id]))[0],
-    attachment: (await query('SELECT * FROM attachments WHERE id = ?', [r.insertId]))[0],
-    is_invoice: false
-  });
+  if (!item.attachment_id) await query('UPDATE expense_items SET attachment_id = ? WHERE id = ?', [r.insertId, item.id]);
+  await audit(req, 'upload_item_voucher', 'expense_item', item.id, { file: req.file.originalname, size: req.file.size });
+  const updated = (await query('SELECT * FROM expense_items WHERE id = ?', [item.id]))[0];
+  res.json({ item: { ...updated, ...(await getItemFiles(updated)) },
+    attachment: (await query('SELECT * FROM attachments WHERE id = ?', [r.insertId]))[0], is_invoice: false });
 });
 
 module.exports = router;
+// 仅供回归测试复用，不影响 Express 路由本身。
+module.exports.parseExpenseWorkbook = parseExpenseWorkbook;

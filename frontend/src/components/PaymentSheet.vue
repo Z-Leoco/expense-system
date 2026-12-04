@@ -20,7 +20,7 @@
                  class="fld fixed upper" :value="upper[i]" readonly tabindex="-1" />
           <input :style="paymentPos(PAY_F.attachmentCount)" class="fld" v-model="form.attachmentCount" :readonly="readonly" />
           <input :style="paymentPos(PAY_F.amount)" class="fld num b amount-total" v-model="form.amount"
-                 type="text" inputmode="decimal" placeholder="0.00" :readonly="readonly" />
+                 type="text" inputmode="decimal" placeholder="0.00" :readonly="readonly" @blur="formatAmount" />
           <textarea :style="paymentPos(PAY_F.reason)" class="fld area" v-model="form.reason" :readonly="readonly"></textarea>
           <textarea :style="paymentPos(PAY_F.review)" class="fld area" v-model="form.review" :readonly="readonly"></textarea>
           <textarea :style="paymentPos(PAY_F.finance)" class="fld area" v-model="form.finance" :readonly="readonly"></textarea>
@@ -58,12 +58,18 @@ let ro = null;
 
 watch(total, () => { form.value.upper = upper.value; }, { immediate: true });
 watch(form, v => emit('update:modelValue', v), { deep: true });
+function formatAmount() {
+  const raw = String(form.value.amount ?? '').trim();
+  if (!raw) return;
+  const n = Number(raw);
+  if (Number.isFinite(n)) form.value.amount = n.toFixed(2);
+}
 function fit() {
   if (!wrapEl.value) return;
   scale.value = Math.min(1, Math.max(0.45, (wrapEl.value.clientWidth - 4) / PAYMENT_W));
 }
 onMounted(async () => {
-  if (!props.readonly) Object.assign(form.value, todayParts());
+  if (!props.readonly) { Object.assign(form.value, todayParts()); formatAmount(); }
   await nextTick(); fit();
   if (window.ResizeObserver) { ro = new ResizeObserver(fit); ro.observe(wrapEl.value); }
   window.addEventListener('resize', fit);

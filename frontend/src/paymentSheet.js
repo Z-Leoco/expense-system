@@ -71,7 +71,7 @@ export function paymentSlotsFromAmount(value) {
   const n = Math.max(0, Math.min(PAYMENT_MAX, Math.round((Number(value) || 0) * 100) / 100));
   const cents = Math.round(n * 100), yuan = Math.floor(cents / 100);
   const digits = String(yuan).padStart(7, '0').split('');
-  const cells = Array(9).fill('');
+  const cells = Array(9).fill('⊗');
   let started = false;
   for (let i = 0; i < 7; i++) {
     const digit = Number(digits[i]);

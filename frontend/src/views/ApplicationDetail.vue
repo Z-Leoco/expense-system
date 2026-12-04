@@ -5,6 +5,8 @@
         <h3 style="margin:0">
           <span class="tag" :class="app.type === 'expense' ? 'tag-purple' : 'tag-blue'" style="margin-right:8px">{{ app.type === 'expense' ? '报销申请' : '付款申请' }}</span>
           {{ app.app_no }} · {{ app.title }}
+          <span v-if="app.is_hr" class="tag tag-orange">人力费用</span>
+          <span v-if="app.finance_scope==='branch'" class="tag tag-purple">分公司财务流程</span>
         </h3>
         <span class="tag" :class="STATUS[app.status]?.cls">{{ STATUS[app.status]?.label }}</span>
       </div>
@@ -45,9 +47,9 @@
         <h3 style="margin:0">随单费用报销单</h3>
         <span class="muted">随申请一同提交和审批</span>
       </div>
-      <ExpenseSheet :model-value="sheet.data" readonly :actions="store.hasRole('finance')"
+      <ExpenseSheet :model-value="sheet.data" readonly :actions="store.hasRole('finance','branch_finance')"
                     :file-name="`费用报销单-${app.app_no}`" />
-      <p v-if="!store.hasRole('finance')" class="muted mt">仅财务人员可下载图片或打印 A4。</p>
+      <p v-if="!store.hasRole('finance','branch_finance')" class="muted mt">仅财务人员可下载图片或打印 A4。</p>
     </div>
 
     <div class="card" v-if="app.type === 'payment' && sheet?.data">
@@ -55,9 +57,9 @@
         <h3 style="margin:0">付款申请书</h3>
         <span class="muted">随申请一同提交和审批</span>
       </div>
-      <PaymentSheet :model-value="sheet.data" readonly :actions="store.hasRole('finance')"
+      <PaymentSheet :model-value="sheet.data" readonly :actions="store.hasRole('finance','branch_finance')"
                     :file-name="`付款申请书-${app.app_no}`" />
-      <p v-if="!store.hasRole('finance')" class="muted mt">仅财务人员可下载图片或打印 A4。</p>
+      <p v-if="!store.hasRole('finance','branch_finance')" class="muted mt">仅财务人员可下载图片或打印 A4。</p>
     </div>
 
     <!-- 报销明细 -->
@@ -65,7 +67,7 @@
       <h3>报销明细（{{ items.length }} 行）</h3>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>序号</th><th>业务发生时间</th><th>事由</th><th>数量</th><th>单位</th><th>单价</th><th>金额</th><th>有发票金额</th><th>无发票金额</th><th>备注</th><th>发票/凭证</th></tr></thead>
+          <thead><tr><th>序号</th><th>业务发生时间</th><th>事由</th><th>数量</th><th>单位</th><th>单价</th><th>金额</th><th>有发票金额</th><th>无发票金额</th><th>备注</th><th>发票</th><th>凭证</th></tr></thead>
           <tbody>
             <tr v-for="it in items" :key="it.id">
               <td>{{ it.seq }}</td>
@@ -78,14 +80,8 @@
               <td>{{ fmtMoney(it.invoiced_amount) }}</td>
               <td>{{ fmtMoney(it.uninvoiced_amount) }}</td>
               <td>{{ it.remark || '-' }}</td>
-              <td>
-                <template v-if="it.invoice_id">
-                  <a href="#" @click.prevent="openInvoice(it.invoice_id)">发票 {{ it.invoice_no }}</a>
-                  <span v-if="it.invoice_dup" class="tag tag-red">重复</span>
-                </template>
-                <a v-else-if="it.attachment_id" href="#" @click.prevent="openAttachment({id: it.attachment_id})">{{ it.attachment_name || '附件' }}</a>
-                <span v-else class="muted">-</span>
-              </td>
+              <td><div v-for="f in it.invoice_files || []" :key="f.id"><a href="#" @click.prevent="openInvoice(f.id)">📄 {{ f.original_name }}</a></div></td>
+              <td><div v-for="f in it.voucher_files || []" :key="f.id"><a href="#" @click.prevent="openAttachment(f)">📎 {{ f.original_name }}</a></div></td>
             </tr>
           </tbody>
         </table>
@@ -195,7 +191,7 @@
         </div>
         <div v-for="s in steps" :key="s.id" class="item"
              :class="{ done: ['approved','skipped'].includes(s.status), reject: s.status === 'rejected',
-                       current: s.status === 'pending' && s.step_order === app.current_step && app.status === 'approving' }">
+                       current: s.status === 'pending' && s.step_order === app.current_step && ['approving','finance_review','approved','paid'].includes(app.status) }">
           <div>
             <strong>{{ s.step_name }}</strong>
             <span v-if="s.status === 'skipped'" class="muted"> — {{ skippedLabel(s) }}</span>
@@ -207,18 +203,11 @@
           </div>
           <div v-if="s.comment" class="muted">意见：{{ s.comment }}</div>
         </div>
-        <div class="item" :class="{ done: ['approved','paid','archived'].includes(app.status), current: app.status === 'finance_review', reject: app.status === 'rejected' && app.finance_comment }">
-          <div><strong>出纳审核</strong></div>
-          <div v-if="app.finance_comment" class="muted">意见：{{ app.finance_comment }}</div>
+        <div v-if="payment" class="payment-summary muted">
+          实际付款：{{ fmtMoney(payment.amount) }} · {{ payment.method }} · {{ fmtTime(payment.paid_at) }} · 经办 {{ payment.operator_name }}
+          <template v-if="payment.transaction_no"> · 流水号 {{ payment.transaction_no }}</template>
+          <template v-if="payment.remark"> · 付款意见 {{ payment.remark }}</template>
         </div>
-        <div class="item" :class="{ done: ['paid','archived'].includes(app.status), current: app.status === 'approved' }">
-          <div><strong>出纳付款登记</strong></div>
-          <div v-if="payment" class="muted">
-            {{ fmtMoney(payment.amount) }} · {{ payment.method }} · 流水号 {{ payment.transaction_no }} ·
-            {{ fmtTime(payment.paid_at) }} · 经办 {{ payment.operator_name }}
-          </div>
-        </div>
-        <div class="item" :class="{ done: app.status === 'archived', current: app.status === 'paid' }"><div><strong>财务归档</strong></div></div>
       </div>
     </div>
 
@@ -257,13 +246,14 @@ const canAppend = computed(() => app.value && ['approving', 'finance_review', 'a
 const appendNeedsReview = computed(() => app.value && ['approved', 'paid'].includes(app.value.status));
 const sourceFile = computed(() => attachments.value.find(a => a.kind === 'source'));
 const otherAttachments = computed(() => attachments.value.filter(a => a.kind === 'other'));
-const canDownloadPackage = computed(() => invoices.value.length > 0 || !!sheet.value?.data);
+const canDownloadPackage = computed(() => invoices.value.length > 0 || attachments.value.some(a => ['voucher','item'].includes(a.kind)) || !!sheet.value?.data);
 const openInvoice = (id) => openFile(`/api/files/invoice/${id}`);
 const openAttachment = (a, download = false) => openFile(`/api/files/attachment/${a.id}`, download);
 const openZip = () => openFile(`/api/files/application/${app.value?.id}/zip`);
 const roleLabel = (r) => ROLE_LABEL[r] || r;
 const skippedLabel = (s) => String(s.comment || '').includes('本人') ? '自审跳过，无需处理' : '审批人不可用，已跳过';
 const assigneeLabel = (s) => {
+  if (s.acted_by_name && s.status !== 'pending') return `处理人：${s.acted_by_name}`;
   if (s.approver_name) return s.approver_name;
   if (s.role_required) return `需「${roleLabel(s.role_required)}」角色处理`;
   return s.approver_id ? '审批人账号不可用' : '审批人未配置';

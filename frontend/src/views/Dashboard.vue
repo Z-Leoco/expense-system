@@ -3,14 +3,14 @@
     <div class="grid grid-4 mb">
       <div class="stat"><div class="label">审批中</div><div class="num" style="color:var(--primary)">{{ s.my?.approving || 0 }}</div></div>
       <div class="stat"><div class="label">本月已批金额</div><div class="num">{{ fmtMoney(s.monthTotal) }}</div></div>
-      <div class="stat" v-if="store.hasRole('approver','cashier','admin')">
+      <div class="stat" v-if="store.hasRole('approver','cashier','finance','branch_finance','admin')">
         <div class="label">待我审批</div><div class="num" style="color:var(--orange)">{{ s.pendingApproval || 0 }}</div>
       </div>
-      <div class="stat" v-if="store.hasRole('cashier','admin')">
+      <div class="stat" v-if="store.hasRole('cashier')">
         <div class="label">出纳待办（审核/付款）</div>
         <div class="num" style="color:var(--orange)">{{ (s.finance?.finance_review||0) + (s.finance?.approved||0) }}</div>
       </div>
-      <div class="stat" v-if="store.hasRole('finance','admin')">
+      <div class="stat" v-if="store.hasRole('finance')">
         <div class="label">财务待办（已付款待归档）</div>
         <div class="num" style="color:var(--green)">{{ s.finance?.paid || 0 }}</div>
       </div>

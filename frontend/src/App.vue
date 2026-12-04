@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.0.2：审批流支持出纳角色参与逐级审批，出纳付款能力保持不变
-const APP_VERSION = '2.0.2';
+// 2.1.0：可配置资金节点、报销分类附件与分公司财务工作台
+const APP_VERSION = '2.1.0';
 
 const route = useRoute();
 const router = useRouter();
@@ -66,7 +66,7 @@ const pageTitle = computed(() => {
   const map = {
     '/': '员工工作台', '/my': '我的申请', '/apply/new': '付款申请',
     '/expense/new': '报销申请',
-    '/approvals': '待我审批', '/cashier': '出纳工作台', '/finance': '财务工作台', '/payments': '付款记录',
+    '/approvals': '待我审批', '/cashier': '出纳工作台', '/finance': '财务工作台', '/branch-finance': '分公司财务工作台', '/payments': '付款记录',
     '/invoices': '发票查重查询', '/backups': '备份与恢复',
     '/admin/users': '用户管理', '/admin/departments': '部门管理', '/admin/flows': '审批流程配置',
     '/admin/logs': '操作日志'
@@ -86,16 +86,19 @@ const allNav = [
     { to: '/expense/new', label: '报销申请', icon: '🧾' },
     { to: '/invoices', label: '发票查重', icon: '🔍' }
   ]},
-  { group: '审批', roles: ['approver', 'cashier', 'admin'], items: [
+  { group: '审批', roles: ['approver', 'cashier', 'finance', 'branch_finance', 'admin'], items: [
     { to: '/approvals', label: '待我审批', icon: '✅' }
   ]},
-  { group: '出纳', roles: ['cashier', 'admin'], items: [
+  { group: '出纳', roles: ['cashier'], items: [
     { to: '/cashier', label: '出纳工作台', icon: '💵' }
   ]},
-  { group: '财务', roles: ['finance', 'admin'], items: [
+  { group: '财务', roles: ['finance'], items: [
     { to: '/finance', label: '财务工作台', icon: '💼' }
   ]},
-  { group: '业务记录', roles: ['cashier', 'finance', 'admin'], items: [
+  { group: '分公司财务', roles: ['branch_finance'], items: [
+    { to: '/branch-finance', label: '分公司财务工作台', icon: '🏦' }
+  ]},
+  { group: '业务记录', roles: ['cashier', 'finance'], items: [
     { to: '/payments', label: '付款记录', icon: '💰' }
   ]},
   { group: '系统管理', roles: ['admin'], items: [
@@ -120,12 +123,13 @@ const mobileNav = computed(() => {
     { to: '/apply/new', label: '付款', icon: '💸' },
     { to: '/expense/new', label: '报销', icon: '🧾' }
   ];
-  if (store.hasRole('approver', 'cashier', 'admin')) items.push({ to: '/approvals', label: '审批', icon: '✅' });
+  if (store.hasRole('approver', 'cashier', 'finance', 'branch_finance', 'admin')) items.push({ to: '/approvals', label: '审批', icon: '✅' });
   if (store.hasRole('cashier')) items.push({ to: '/cashier', label: '出纳', icon: '💵' });
   else if (store.hasRole('finance')) items.push({ to: '/finance', label: '财务', icon: '💼' });
+  if (store.hasRole('branch_finance')) items.push({ to: '/branch-finance', label: '分公司财务', icon: '🏦' });
   // 兼任审批人与出纳时同时保留两个入口，避免开放审批后挤掉付款工作台
-  const hasApproval = store.hasRole('approver', 'cashier', 'admin');
-  return items.slice(0, hasApproval && store.hasRole('cashier') ? 6 : 5);
+  const hasApproval = store.hasRole('approver', 'cashier', 'finance', 'branch_finance', 'admin');
+  return items.slice(0, (hasApproval && store.hasRole('cashier') ? 6 : 5) + (store.hasRole('branch_finance') ? 1 : 0));
 });
 
 function isActive(to) {
@@ -183,18 +187,19 @@ const badgeCount = (to) => {
   if (to === '/approvals') return approvalCount.value;
   if (to === '/cashier') return financeCounts.value.finance_review + financeCounts.value.approved;
   if (to === '/finance') return financeCounts.value.paid;
+  if (to === '/branch-finance') return financeCounts.value.finance_review + financeCounts.value.approved + financeCounts.value.paid;
   return 0;
 };
 let financeCountTimer = null;
 async function loadFinanceCounts() {
-  if (!store.token || !store.hasRole('cashier', 'finance', 'admin')) return;
+  if (!store.token || !store.hasRole('cashier', 'finance', 'branch_finance')) return;
   try {
     const { api } = await import('./api');
-    financeCounts.value = await api.get('/finance/counts');
+    financeCounts.value = await api.get(`/finance/counts${store.hasRole('branch_finance') && !store.hasRole('cashier','finance') ? '?workspace=branch' : ''}`);
   } catch { /* 计数失败不影响页面使用，下轮自动重试 */ }
 }
 async function loadApprovalCount() {
-  if (!store.token || !store.hasRole('approver', 'cashier', 'admin')) { approvalCount.value = 0; return; }
+  if (!store.token || !store.hasRole('approver', 'cashier', 'finance', 'branch_finance', 'admin')) { approvalCount.value = 0; return; }
   try {
     const { api } = await import('./api');
     approvalCount.value = Number((await api.get('/approvals/count')).count || 0);

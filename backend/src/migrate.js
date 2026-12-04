@@ -76,15 +76,109 @@ async function repairApprovalSteps() {
   return result;
 }
 
+// 仅在首次升级到 v2.1 时保留原“出纳审核→出纳付款→财务归档”。
+// 必须有完成标记：管理员以后删光资金节点是合法配置，重启不能再次补回。
+async function migrateFinancialNodes() {
+  await query(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    name VARCHAR(100) PRIMARY KEY,
+    applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  const markerName = 'configurable-financial-nodes-v1';
+  const applied = await query('SELECT name FROM schema_migrations WHERE name=?', [markerName]);
+  if (applied.length) return;
+
+  const flows = await query('SELECT id FROM approval_flows ORDER BY id');
+  for (const flow of flows) {
+    const levels = await query('SELECT * FROM approval_flow_levels WHERE flow_id=? ORDER BY level_order', [flow.id]);
+    if (levels.some(l => l.node_type && l.node_type !== 'approval')) continue;
+    let order = levels.reduce((m, l) => Math.max(m, Number(l.level_order) || 0), 0);
+    for (const n of [
+      ['cashier_review', '出纳审核', 'cashier'],
+      ['payment', '出纳付款登记', 'cashier'],
+      ['archive', '财务归档', 'finance']
+    ]) {
+      await query(`INSERT INTO approval_flow_levels
+        (flow_id, level_order, node_type, name, approver_type, approver_role)
+        VALUES(?,?,?,?,'role',?)`, [flow.id, ++order, n[0], n[1], n[2]]);
+    }
+  }
+
+  // 在途申请补齐后续资金节点快照，历史已完成审批级别不改写。
+  const apps = await query(`SELECT a.*, u.department_id AS current_department_id
+    FROM applications a JOIN users u ON u.id=a.applicant_id
+    WHERE a.flow_id IS NOT NULL AND a.status IN ('approving','finance_review','approved','paid')`);
+  for (const app of apps) {
+    const levels = await query(`SELECT * FROM approval_flow_levels
+      WHERE flow_id=? AND node_type<>'approval' ORDER BY level_order`, [app.flow_id]);
+    const existing = await query('SELECT step_order FROM approval_steps WHERE application_id=?', [app.id]);
+    const used = new Set(existing.map(e => Number(e.step_order)));
+    for (const l of levels) {
+      if (used.has(Number(l.level_order))) continue;
+      let approverId = l.approver_type === 'user' ? l.approver_user_id : null;
+      if (l.approver_type === 'dept_manager' && app.current_department_id) {
+        const d = (await query('SELECT manager_id FROM departments WHERE id=?', [app.current_department_id]))[0];
+        approverId = d?.manager_id || null;
+      }
+      await query(`INSERT INTO approval_steps
+        (application_id, step_order, node_type, step_name, approver_id, role_required, status, comment)
+        VALUES(?,?,?,?,?,?,'pending','')`,
+        [app.id, l.level_order, l.node_type, l.name, approverId,
+         l.approver_type === 'role' ? l.approver_role : null]);
+    }
+    const expected = { finance_review: 'cashier_review', approved: 'payment', paid: 'archive' }[app.status];
+    if (expected) {
+      const current = (await query(`SELECT step_order FROM approval_steps
+        WHERE application_id=? AND node_type=? AND status='pending' ORDER BY step_order LIMIT 1`,
+        [app.id, expected]))[0];
+      if (current) {
+        // 老版本没有资金节点快照：待付款说明审核已完成，待归档说明审核与付款均已完成。
+        // 将当前环节之前的补建节点标为已通过，避免详情修复时把单据倒退到旧环节。
+        if (['approved', 'paid'].includes(app.status)) {
+          await query(`UPDATE approval_steps SET status='approved',
+            comment=CASE WHEN comment='' THEN '历史环节迁移：升级前已完成' ELSE comment END,
+            acted_at=COALESCE(acted_at,NOW())
+            WHERE application_id=? AND node_type<>'approval' AND status='pending' AND step_order<?`,
+            [app.id, current.step_order]);
+        }
+        await query('UPDATE applications SET current_step=? WHERE id=?', [current.step_order, app.id]);
+      }
+    }
+    const snapshots = await query('SELECT node_type, approver_id, role_required FROM approval_steps WHERE application_id=?', [app.id]);
+    const financeScope = await engine.detectFinanceScope(snapshots);
+    if ((app.finance_scope || 'hq') !== financeScope) {
+      await query('UPDATE applications SET finance_scope=? WHERE id=?', [financeScope, app.id]);
+    }
+  }
+  await query('INSERT INTO schema_migrations(name) VALUES(?)', [markerName]);
+}
+
 async function migrate() {
   // 旧数据库 role 为 ENUM，新增出纳角色必须同步扩展，否则插入 cashier 会报 Data truncated
-  await query("ALTER TABLE user_roles MODIFY COLUMN role ENUM('applicant','approver','cashier','finance','admin') NOT NULL");
+  await query("ALTER TABLE user_roles MODIFY COLUMN role ENUM('applicant','approver','cashier','finance','branch_finance','admin') NOT NULL");
   // 审批级别同样允许按出纳角色审批；已有数据库启动时自动扩展，避免编辑旧流程报 Data truncated
-  await query("ALTER TABLE approval_flow_levels MODIFY COLUMN approver_role ENUM('approver','cashier','finance','admin') NULL COMMENT 'approver_type=role 时，该角色任一成员可审'");
+  await query("ALTER TABLE approval_flow_levels MODIFY COLUMN approver_role ENUM('approver','cashier','finance','branch_finance','admin') NULL COMMENT 'approver_type=role 时，该角色任一成员可审'");
 
-  // 申请单：区分 付款申请/报销申请
+  // 申请类型必须先于依赖 AFTER type 的字段创建，兼容更早期数据库。
   await ensureColumn('applications', 'type',
     "type VARCHAR(10) NOT NULL DEFAULT 'payment' COMMENT 'payment付款申请 expense报销申请' AFTER id");
+
+  // 人力费用申请与普通申请分别匹配审批流
+  await ensureColumn('applications', 'is_hr',
+    "is_hr TINYINT NOT NULL DEFAULT 0 COMMENT '1=人力费用申请' AFTER type");
+  await ensureColumn('approval_flows', 'is_hr',
+    "is_hr TINYINT NOT NULL DEFAULT 0 COMMENT '1=仅匹配人力费用申请' AFTER enabled");
+
+  await ensureColumn('approval_flow_levels', 'node_type',
+    "node_type VARCHAR(20) NOT NULL DEFAULT 'approval' COMMENT 'approval/cashier_review/payment/archive' AFTER level_order");
+  await ensureColumn('approval_steps', 'node_type',
+    "node_type VARCHAR(20) NOT NULL DEFAULT 'approval' COMMENT '节点类型快照' AFTER step_order");
+  await ensureColumn('approval_steps', 'acted_by',
+    "acted_by INT NULL COMMENT '实际处理人' AFTER comment");
+  await ensureColumn('applications', 'finance_scope',
+    "finance_scope VARCHAR(10) NOT NULL DEFAULT 'hq' COMMENT 'hq总公司 branch分公司' AFTER is_hr");
+  await ensureColumn('applications', 'branch_owner_id',
+    "branch_owner_id INT NULL COMMENT '分公司财务归属人' AFTER finance_scope");
+
   await ensureColumn('applications', 'expense_date',
     "expense_date DATE NULL COMMENT '报销申请的业务所属日期（取自报销单）' AFTER reason");
   await ensureColumn('applications', 'declared_applicant',
@@ -100,6 +194,11 @@ async function migrate() {
     INDEX idx_flow_department (department_id, flow_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
 
+  // 报销明细支持一行多 PDF 发票 + 多凭证，单行合计 20 个文件 / 50MB
+  await ensureColumn('invoices', 'item_id',
+    "item_id INT NULL COMMENT '所属报销明细行' AFTER application_id");
+  await ensureColumn('invoices', 'file_size',
+    "file_size BIGINT NOT NULL DEFAULT 0 COMMENT '文件大小（字节）' AFTER original_name");
   // 发票：提交后追加的标记
   await ensureColumn('invoices', 'added_after_submit',
     "added_after_submit TINYINT NOT NULL DEFAULT 0 COMMENT '1=提交审批后追加的发票' AFTER dup_flag");
@@ -136,6 +235,9 @@ async function migrate() {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_item_app (application_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  // 明细表已确保存在后再回填历史单行发票关联，兼容从更早期数据库升级。
+  await query(`UPDATE invoices i JOIN expense_items e ON e.invoice_id = i.id
+               SET i.item_id = e.id WHERE i.item_id IS NULL`);
 
   // 通用附件（报销源 xlsx、明细行非发票附件）
   await query(`CREATE TABLE IF NOT EXISTS attachments (
@@ -148,8 +250,12 @@ async function migrate() {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_att_app (application_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  await ensureColumn('attachments', 'item_id',
+    "item_id INT NULL COMMENT '所属报销明细行' AFTER application_id");
   await ensureColumn('attachments', 'file_size',
     "file_size BIGINT NOT NULL DEFAULT 0 COMMENT '附件大小（字节）' AFTER original_name");
+  await ensureIndex('attachments', 'idx_att_item', 'ADD INDEX idx_att_item (item_id)');
+  await ensureIndex('invoices', 'idx_invoice_item', 'ADD INDEX idx_invoice_item (item_id)');
 
   // 财务「费用报销单」（纸质表电子化，可存档/下载/打印）
   // 财务《费用报销单》：以扫描件为底图叠选框录入，整表字段以 JSON 存档
@@ -226,6 +332,8 @@ async function migrate() {
   await ensureIndex('invoices', 'uk_invoice_dedup', 'ADD UNIQUE KEY uk_invoice_dedup (dedup_key)');
   await ensureIndex('approval_steps', 'uk_step_order', 'ADD UNIQUE KEY uk_step_order (application_id, step_order)');
 
+  await migrateFinancialNodes();
+
   await fixLegacyFileNames();
 
   const approvalRepair = await repairApprovalSteps();
@@ -237,6 +345,7 @@ async function migrate() {
   console.log('[migrate] payment sheet: payment-sheet-png-v2');
   console.log('[migrate] security hardening: sec-v1');
 
+  console.log('[migrate] configurable workflow: unified-finance-nodes-v1');
   console.log('[migrate] done');
 }
 module.exports = { migrate, repairApprovalSteps };

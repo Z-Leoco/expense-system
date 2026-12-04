@@ -90,9 +90,7 @@ function renderExpenseSheet(raw) {
   const upperX = [275, 359, 440, 523, 605, 689, 772, 849];
   const rows = Array.from({ length: 8 }, (_, i) => d.rows?.[i] || {});
   const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-  const upper = Array.isArray(d.upper) && d.upper.some(Boolean)
-    ? Array.from({ length: 8 }, (_, i) => d.upper?.[i] || '')
-    : expenseSlotsFromAmount(total);
+  const upper = expenseSlotsFromAmount(total);
   const els = [
     textEl(F.dept, d.dept), textEl(F.year, d.year), textEl(F.month, d.month), textEl(F.day, d.day),
     textEl(F.pages, d.pages), textEl(F.total, fmtAmount(total)), textEl(F.loan, d.loan), textEl(F.refund, d.refund),

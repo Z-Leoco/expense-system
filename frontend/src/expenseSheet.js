@@ -60,7 +60,7 @@ export function slotsFromAmount(v) {
   const n = Math.max(0, Math.min(999999.99, Math.round((Number(v) || 0) * 100) / 100));
   const cents = Math.round(n * 100), yuan = Math.floor(cents / 100);
   const digits = String(yuan).padStart(6, '0').split('');
-  const cells = Array(8).fill('');
+  const cells = Array(8).fill('⊗');
   let started = false;
   for (let i = 0; i < 6; i++) {
     const d = Number(digits[i]);

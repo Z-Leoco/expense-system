@@ -48,6 +48,9 @@
             </label>
           </div>
         </div>
+        <p v-if="editing.roles.includes('branch_finance')" class="muted">
+          分公司财务必须分配所属部门：角色级资金节点仅显示该部门（所属分公司）的单据；跨部门处理需在审批流中明确指定人员。
+        </p>
         <div class="form-row" v-if="editing.id">
           <label><input type="checkbox" style="width:auto" v-model="editing.statusBool" /> 启用该账号</label>
         </div>
@@ -66,7 +69,7 @@ import { api } from '../api';
 import { ROLE_LABEL } from '../store';
 
 const toast = inject('toast');
-const ROLES = ['applicant', 'approver', 'cashier', 'finance', 'admin'];
+const ROLES = ['applicant', 'approver', 'cashier', 'finance', 'branch_finance', 'admin'];
 const list = ref([]);
 const departments = ref([]);
 const editing = ref(null);

@@ -17,18 +17,18 @@
         <button class="btn btn-sm btn-primary" @click="applySearch">搜索</button>
         <button class="btn btn-sm" @click="resetSearch">重置</button>
       </div>
-      <button v-if="tab === 'approved' && isCashier" class="btn btn-primary btn-sm"
+      <button v-if="tab === 'approved' && isCashier && !isBranchPage" class="btn btn-primary btn-sm"
               :disabled="!selected.length" @click="openPay(selectedApps)">
         💰 {{ selected.length > 1 ? `合并付款（${selected.length} 笔）` : '付款所选申请' }}
       </button>
     </div>
-    <p v-if="tab === 'approved' && isCashier" class="muted mb">
+    <p v-if="tab === 'approved' && isCashier && !isBranchPage" class="muted mb">
       可勾选多笔申请使用同一个交易流水号合并付款，也可在单行点击“付款”单独处理。
     </p>
     <div class="table-wrap">
       <table>
         <thead><tr>
-          <th v-if="tab === 'approved' && isCashier" style="width:42px">
+          <th v-if="tab === 'approved' && isCashier && !isBranchPage" style="width:42px">
             <input type="checkbox" :checked="allSelected" @change="toggleAll" title="全选本页" />
           </th>
           <th>单号</th><th>类型</th><th>标题</th><th>申请人</th>
@@ -37,7 +37,7 @@
         </tr></thead>
         <tbody>
           <tr v-for="a in list" :key="a.id">
-            <td v-if="tab === 'approved' && isCashier"><input type="checkbox" :value="a.id" v-model="selected" /></td>
+            <td v-if="tab === 'approved' && isCashier && !isBranchPage"><input type="checkbox" :value="a.id" v-model="selected" /></td>
             <td><a href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.app_no }}</a></td>
             <td><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
             <td>{{ a.title }}</td><td>{{ a.applicant_name }}</td>
@@ -82,12 +82,12 @@
         <div class="form-row"><label>付款方式</label>
           <select v-model="pay.method"><option>银行转账</option><option>对公转账</option><option>电汇</option><option>其他</option></select>
         </div>
-        <div class="form-row"><label>交易流水号 <span class="req">*</span></label>
+        <div v-if="!isBranchPage" class="form-row"><label>交易流水号 <span class="req">*</span></label>
           <input v-model="pay.transaction_no" maxlength="100" placeholder="同一个流水号只能用于一次单笔或合并付款" />
         </div>
         <div class="form-row"><label>付款时间</label><input v-model="pay.paid_at" type="datetime-local" /></div>
-        <div class="form-row"><label>备注</label><input v-model="pay.remark" maxlength="500" /></div>
-        <p class="muted">确认后，所选申请会一起进入财务“已付款（待归档）”。流水号重复时整批不会付款。</p>
+        <div class="form-row"><label>{{ isBranchPage ? "付款意见（选填，将显示在审批进度）" : "备注" }}</label><input v-model="pay.remark" maxlength="500" /></div>
+        <p class="muted">{{ isBranchPage ? "分公司备用金付款无需交易流水号，确认后进入本人待归档。" : "确认后进入财务待归档；流水号重复时整批不会付款。" }}</p>
         <div class="flex mt">
           <button class="btn" @click="closePay">取消</button>
           <button class="btn btn-primary" :disabled="paying" @click="submitPay">{{ paying ? '处理中…' : '确认付款' }}</button>
@@ -106,16 +106,23 @@ import { store, fmtMoney, fmtTime } from '../store';
 const toast = inject('toast');
 const route = useRoute();
 const isCashierPage = computed(() => route.path === '/cashier');
-const isCashier = computed(() => isCashierPage.value && store.hasRole('cashier', 'admin'));
-const isFinance = computed(() => !isCashierPage.value && store.hasRole('finance', 'admin'));
+const isBranchPage = computed(() => route.path === '/branch-finance');
+const isCashier = computed(() => (isCashierPage.value && store.hasRole('cashier')) || isBranchPage.value);
+const isFinance = computed(() => (!isCashierPage.value && store.hasRole('finance')) || isBranchPage.value);
+const workspace = computed(() => isBranchPage.value ? 'branch' : '');
 const tabs = computed(() => {
   const t = [];
+  if (isBranchPage.value) {
+    t.push({ key: 'finance_review', label: '待审核' }, { key: 'approved', label: '待付款' },
+      { key: 'paid', label: '已付款（待归档）' }, { key: 'archived', label: '已归档' });
+    return t;
+  }
   if (isCashier.value) t.push({ key: 'finance_review', label: '待出纳审核' }, { key: 'approved', label: '待付款' });
   if (isFinance.value) t.push({ key: 'paid', label: '已付款（待归档）' });
   t.push({ key: 'archived', label: '已归档' });
   return t;
 });
-const tab = ref(isCashier.value ? 'finance_review' : 'paid');
+const tab = ref((isCashier.value || isBranchPage.value) ? 'finance_review' : 'paid');
 const list = ref([]);
 const selected = ref([]);
 const counts = ref({});
@@ -134,6 +141,7 @@ const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.va
 
 async function load() {
   const params = new URLSearchParams({ status: tab.value });
+  if (workspace.value) params.set('workspace', workspace.value);
   if (tab.value === 'archived') {
     params.set('page', String(page.value));
     params.set('pageSize', String(pageSize.value));
@@ -143,7 +151,7 @@ async function load() {
     if (search.value.applicant.trim()) params.set('applicant', search.value.applicant.trim());
   }
   const [queue, todoCounts] = await Promise.all([
-    api.get(`/finance/queue?${params}`), api.get('/finance/counts')
+    api.get(`/finance/queue?${params}`), api.get(`/finance/counts${workspace.value ? '?workspace=branch' : ''}`)
   ]);
   list.value = queue.list; counts.value = todoCounts; selected.value = [];
   total.value = Number(queue.total || queue.list.length || 0);
@@ -177,22 +185,23 @@ async function review(a, action) {
     if (!comment.trim()) return;
   } else comment = prompt('出纳审核意见（可选）：') || '';
   try {
-    await api.post(`/finance/${a.id}/review`, { action, comment });
+    await api.post(`/finance/${a.id}/review`, { action, comment, workspace: workspace.value });
     toast('已处理'); load();
   } catch (e) { toast(e.message, 'err'); }
 }
 function openPay(apps) {
   payTargets.value = apps;
-  pay.value = { method: '银行转账', transaction_no: '', remark: '', paid_at: new Date().toISOString().slice(0, 16) };
+  pay.value = { method: isBranchPage.value ? '备用金付款' : '银行转账', transaction_no: '', remark: '', paid_at: new Date().toISOString().slice(0, 16) };
 }
 function closePay() { if (!paying.value) payTargets.value = []; }
 async function submitPay() {
-  if (!pay.value.transaction_no?.trim()) { toast('请填写交易流水号', 'err'); return; }
+  if (!isBranchPage.value && !pay.value.transaction_no?.trim()) { toast('请填写交易流水号', 'err'); return; }
   paying.value = true;
   try {
-    const r = await api.post('/finance/batch-pay', {
-      ...pay.value, application_ids: payTargets.value.map(a => a.id)
-    });
+    const body = { ...pay.value, workspace: workspace.value, application_ids: payTargets.value.map(a => a.id) };
+    const r = await (isBranchPage.value
+      ? api.post(`/finance/${payTargets.value[0].id}/pay`, body)
+      : api.post('/finance/batch-pay', body));
     toast(`付款成功：${r.count} 笔，合计 ${fmtMoney(r.total)}`);
     payTargets.value = []; load();
   } catch (e) { toast(e.message, 'err'); }
@@ -200,13 +209,13 @@ async function submitPay() {
 }
 async function archive(a) {
   if (!confirm(`确认归档「${a.app_no}」？归档后不可再变更。`)) return;
-  try { await api.post(`/finance/${a.id}/archive`); toast('已归档'); load(); }
+  try { await api.post(`/finance/${a.id}/archive`, { workspace: workspace.value }); toast('已归档'); load(); }
   catch (e) { toast(e.message, 'err'); }
 }
 onMounted(load);
-watch(isCashierPage, () => {
+watch(() => route.path, () => {
   payTargets.value = [];
-  tab.value = isCashierPage.value ? 'finance_review' : 'paid';
+  tab.value = (isCashierPage.value || isBranchPage.value) ? 'finance_review' : 'paid';
   page.value = 1;
   load();
 });
