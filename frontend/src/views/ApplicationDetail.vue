@@ -174,7 +174,7 @@
           {{ submittingAppend ? '提交中...' : '提交发票' }}
         </button>
       </div>
-      <p class="muted mb">单次最多 20 个 PDF；重复号码、空号码或缺少追加理由会在正式提交时拦截。</p>
+      <p class="muted mb">单次最多 20 个 PDF；带 * 字段均为必填，重复发票号码会在正式提交时拦截。税额已包含在价税合计中，无需单独填写。</p>
 
       <div v-for="inv in stagedInvoices" :key="inv.id" class="append-invoice">
         <div class="flex-between">
@@ -183,11 +183,14 @@
         </div>
         <div class="grid grid-3 mt">
           <div class="form-row"><label>发票号码 <span class="req">*</span></label><input v-model="inv.invoice_no" maxlength="40" @change="saveStaged(inv)" /></div>
-          <div class="form-row"><label>开票日期</label><input v-model="inv.invoice_date" type="date" @change="saveStaged(inv)" /></div>
-          <div class="form-row"><label>价税合计</label><input v-model="inv.amount" type="number" min="0" step="0.01" @change="saveStaged(inv)" /></div>
-          <div class="form-row"><label>销售方</label><input v-model="inv.seller" @change="saveStaged(inv)" /></div>
-          <div class="form-row"><label>购买方</label><input v-model="inv.buyer" @change="saveStaged(inv)" /></div>
-          <div class="form-row"><label>税额</label><input v-model="inv.tax_amount" type="number" min="0" step="0.01" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>开票日期 <span class="req">*</span></label><input v-model="inv.invoice_date" type="date" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>价税合计 <span class="req">*</span></label><input v-model="inv.amount" type="number" min="0" step="0.01" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>销售方 <span class="req">*</span></label><input v-model="inv.seller" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>购买方 <span class="req">*</span></label><input v-model="inv.buyer" @change="saveStaged(inv)" /></div>
+          <div class="form-row">
+            <label>识别可信度</label>
+            <div class="conf-badge" :class="'conf-' + (inv.ocr_confidence || 'manual')">{{ confidenceText(inv.ocr_confidence) }}</div>
+          </div>
         </div>
         <div class="form-row">
           <label>追加理由 <span class="req">*</span></label>
@@ -323,6 +326,15 @@ async function appendInvoice(e) {
   }
 }
 
+function confidenceText(c) {
+  return {
+    high: '高 · 金额已交叉验证',
+    medium: '中 · 请核对金额',
+    low: '低 · 请补录信息',
+    manual: '未识别 · 请人工填写'
+  }[c] || '未识别 · 请人工填写';
+}
+
 async function saveStaged(inv) {
   try {
     const r = await api.put(`/invoices/${inv.id}`, inv);
@@ -333,10 +345,18 @@ async function saveStaged(inv) {
 }
 
 async function submitStagedInvoices() {
-  const missingNo = stagedInvoices.value.find(i => !String(i.invoice_no || '').trim());
-  if (missingNo) { toast(`请填写发票 ${missingNo.original_name} 的发票号码`, 'err'); return; }
-  const missingReason = stagedInvoices.value.find(i => !String(i.append_reason || '').trim());
-  if (missingReason) { toast(`请填写发票 ${missingReason.original_name} 的追加理由`, 'err'); return; }
+  // 与后端一致：所有可更正的关键字段均必填，提前在前端拦截并定位到具体发票
+  const requiredFields = [
+    ['invoice_no', '发票号码'], ['invoice_date', '开票日期'], ['amount', '价税合计'],
+    ['seller', '销售方'], ['buyer', '购买方'], ['append_reason', '追加理由']
+  ];
+  for (const inv of stagedInvoices.value) {
+    for (const [key, label] of requiredFields) {
+      const v = inv[key];
+      const empty = v === null || v === undefined || String(v).trim() === '' || (key === 'amount' && !(Number(v) > 0));
+      if (empty) { toast(`请填写发票 ${inv.original_name} 的${label}`, 'err'); return; }
+    }
+  }
   if (!confirm(`确认提交 ${stagedInvoices.value.length} 张发票？提交后将冻结本批发票信息。`)) return;
   submittingAppend.value = true;
   try {
@@ -373,6 +393,10 @@ onMounted(load);
 <style scoped>
 .invoice-total { display: inline-block; margin-left: 24px; }
 .append-invoice { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+.conf-badge { min-height: 38px; display: flex; align-items: center; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
+.conf-high { color: var(--green); background: #f0fdf4; border-color: #bbf7d0; }
+.conf-medium { color: var(--orange); background: #fff7ed; border-color: #fed7aa; }
+.conf-low, .conf-manual { color: var(--red); background: #fef2f2; border-color: #fecaca; }
 @media (max-width: 768px) {
   .invoice-total { display: block; margin-left: 0; margin-top: 6px; }
 }

@@ -215,6 +215,9 @@ async function migrate() {
     "append_reviewed_at DATETIME NULL COMMENT '追加复核时间' AFTER append_reviewed_by");
   await ensureColumn('invoices', 'append_review_comment',
     "append_review_comment VARCHAR(500) NOT NULL DEFAULT '' COMMENT '追加复核意见/驳回原因' AFTER append_reviewed_at");
+  // OCR 识别置信度：high=恒等式验证通过 medium=字段基本齐全 low=少数字段 manual=几乎未识别
+  await ensureColumn('invoices', 'ocr_confidence',
+    "ocr_confidence VARCHAR(10) DEFAULT NULL COMMENT 'OCR识别置信度 high/medium/low/manual' AFTER ocr_status");
 
   // 报销明细行
   await query(`CREATE TABLE IF NOT EXISTS expense_items (

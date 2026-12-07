@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.1.1：追加发票暂存/多选 PDF、详情拆分展示、分页与搜索等修正
-const APP_VERSION = '2.1.1';
+// 2.1.2：OCR 多版式金额校验、识别置信度与追加发票必填修正
+const APP_VERSION = '2.1.2';
 
 const route = useRoute();
 const router = useRouter();

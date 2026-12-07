@@ -83,6 +83,51 @@ function detachedPartyPairs(header, invoiceNo) {
   return pairs;
 }
 
+// 收集“价税合计”标签之后窗口内的所有货币值，同时兼容 ¥前置（¥26.46）与 ¥后置（54.20¥）两种写法。
+// 标签与值分离的版式中，值区通常包含“合计行金额+税额”与“价税合计小写”，都带 ¥，故只取带 ¥ 的数值，
+// 避免把明细行的单价/金额或发票号码等纯数字误当作货币。
+function collectAmountsNearTotal(t) {
+  const idx = t.search(/价\s*税\s*合\s*计/);
+  if (idx < 0) return [];
+  // 标准版式中“合计 金额 税额”常位于“价税合计”标签之前，分离版式则在之后，故向前后各取一段窗口
+  const win = t.slice(Math.max(0, idx - 200), idx + 500);
+  const values = [];
+  for (const m of win.matchAll(/[¥￥]\s*([\d,]{1,13}\.\d{1,2})/g)) {
+    const v = toMoney(m[1]); if (v !== null && v > 0) values.push(v);
+  }
+  for (const m of win.matchAll(/([\d,]{1,13}\.\d{1,2})\s*[¥￥]/g)) {
+    const v = toMoney(m[1]); if (v !== null && v > 0) values.push(v);
+  }
+  return values;
+}
+
+// 自洽性校验与纠正：发票恒等式「价税合计 = 不含税金额 + 税额」，
+// 且价税合计是合计区内的最大值（金额、税额均为正）。
+// 标签/值分离、¥后置等版式下，正则容易误取合计行的“金额”（不含税）或“税额”，
+// 这里在价税合计窗口内寻找满足 a+b=max 的组合，据此纠正金额与税额。
+// 仅当找到明确自洽组合时才改写，否则保留原识别结果，避免误伤正常版式。
+function reconcileTotal(t, result) {
+  const values = collectAmountsNearTotal(t);
+  if (values.length < 2) return false;
+  const max = Math.max(...values);
+  // 价税合计是合计区最大值。若当前识别值已大于窗口最大值，
+  // 说明当前值来自更可靠的区域（如大写金额后的小写），保留不纠正，避免把正确值改小。
+  if (result.amount !== null && result.amount > max + 0.011) return false;
+  for (let i = 0; i < values.length; i++) {
+    for (let j = 0; j < values.length; j++) {
+      if (i === j) continue;
+      const a = values[i], b = values[j];
+      if (Math.abs(a + b - max) > 0.011) continue;
+      // 金额通常大于税额（税率 6%/13% 等），取较大者为不含税金额、较小者为税额
+      const net = Math.max(a, b), tax = Math.min(a, b);
+      if (result.amount === null || Math.abs(result.amount - max) > 0.011) result.amount = max;
+      if (result.tax_amount === null || Math.abs(result.tax_amount - tax) > 0.011) result.tax_amount = tax;
+      return true;
+    }
+  }
+  return false;
+}
+
 function parseText(text) {
   const t = (text || '').replace(/\r/g, '').replace(/　/g, ' ');
   const result = { invoice_no: '', invoice_date: null, seller: '', buyer: '', amount: null, tax_amount: null };
@@ -141,6 +186,9 @@ function parseText(text) {
     }
   }
   result.tax_amount = tax;
+  // 自洽性校验与纠正：利用「价税合计 = 金额 + 税额」恒等式找回正确组合，
+  // 修正标签/值分离、¥后置等版式下误取不含税金额或税额的问题；返回是否通过恒等式验证。
+  result.amount_verified = reconcileTotal(t, result);
   return result;
 }
 
@@ -213,9 +261,15 @@ async function recognizeInvoice(filePath, originalName) {
       // 最终出口统一清洗：任何来源（本地解析/外部 OCR）的金额异常都置空，绝不让 MySQL 超范围报错
       fields.amount = toMoney(fields.amount);
       fields.tax_amount = toMoney(fields.tax_amount);
+      // 识别置信度：high = 关键字段齐全且金额通过「价税合计=金额+税额」恒等式验证；
+      // medium = 关键字段基本齐全但未通过恒等式验证；low = 仅识别到少数字段；manual = 几乎未识别。
+      const amountVerified = fields.amount_verified === true;
+      delete fields.amount_verified;
+      const confidence = hit >= 4 && amountVerified ? 'high' : hit >= 3 ? 'medium' : hit > 0 ? 'low' : 'manual';
       return {
         fields,
         status: hit >= 3 ? 'success' : hit > 0 ? 'partial' : 'manual',
+        confidence,
         raw: text.slice(0, 5000)
       };
     }

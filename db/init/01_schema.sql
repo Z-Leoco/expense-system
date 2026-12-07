@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   file_size BIGINT NOT NULL DEFAULT 0 COMMENT '文件大小（字节）',
   file_type VARCHAR(20) DEFAULT '',
   ocr_status ENUM('success','partial','manual','failed') NOT NULL DEFAULT 'manual',
+  ocr_confidence VARCHAR(10) DEFAULT NULL COMMENT 'OCR识别置信度 high/medium/low/manual',
   ocr_raw MEDIUMTEXT,
   dup_flag TINYINT NOT NULL DEFAULT 0 COMMENT '1=与其他有效申请中的发票重复',
   added_after_submit TINYINT NOT NULL DEFAULT 0 COMMENT '1=提交审批后追加的发票',

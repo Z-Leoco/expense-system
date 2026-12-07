@@ -82,20 +82,27 @@ function normalizeInvoiceInput(raw = {}) {
   const invoiceNo = String(raw.invoice_no || '').trim();
   const appendReason = String(raw.append_reason || '').trim();
   const invoiceDate = raw.invoice_date ? String(raw.invoice_date).slice(0, 10) : null;
-  if (!invoiceNo) return { error: '发票号码不能为空，请核对 OCR 结果后补录' };
-  if (invoiceNo.length > 40) return { error: '发票号码不能超过 40 个字符' };
-  if (!appendReason) return { error: `发票 ${invoiceNo} 必须填写追加理由` };
-  if (appendReason.length > 500) return { error: '追加理由不能超过 500 个字符' };
-  if (invoiceDate && !/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) return { error: '开票日期格式应为 YYYY-MM-DD' };
+  const seller = String(raw.seller || '').trim().slice(0, 200);
+  const buyer = String(raw.buyer || '').trim().slice(0, 200);
   const amount = toMoney(raw.amount);
   const taxAmount = toMoney(raw.tax_amount);
-  if (![null, undefined, ''].includes(raw.amount) && amount === null) return { error: `发票 ${invoiceNo} 的价税合计无效` };
+  // 与发票号码一致：开票日期、价税合计、销售方、购买方均为必填，避免 OCR 漏识别后空值直接进入正式台账。
+  if (!invoiceNo) return { error: '发票号码不能为空，请核对 OCR 结果后补录' };
+  if (invoiceNo.length > 40) return { error: '发票号码不能超过 40 个字符' };
+  if (!invoiceDate) return { error: `发票 ${invoiceNo} 的开票日期不能为空，请补录` };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) return { error: '开票日期格式应为 YYYY-MM-DD' };
+  if (!seller) return { error: `发票 ${invoiceNo} 的销售方不能为空，请补录` };
+  if (!buyer) return { error: `发票 ${invoiceNo} 的购买方不能为空，请补录` };
+  if (amount === null || amount <= 0) return { error: `发票 ${invoiceNo} 的价税合计必须填写且大于 0` };
+  // 税额已含在价税合计内，非必填；提供了但无法解析时才报错
   if (![null, undefined, ''].includes(raw.tax_amount) && taxAmount === null) return { error: `发票 ${invoiceNo} 的税额无效` };
+  if (!appendReason) return { error: `发票 ${invoiceNo} 必须填写追加理由` };
+  if (appendReason.length > 500) return { error: '追加理由不能超过 500 个字符' };
   return {
     invoice_no: invoiceNo,
     invoice_date: invoiceDate,
-    seller: String(raw.seller || '').trim().slice(0, 200),
-    buyer: String(raw.buyer || '').trim().slice(0, 200),
+    seller,
+    buyer,
     amount,
     tax_amount: taxAmount,
     append_reason: appendReason
@@ -169,14 +176,14 @@ router.post('/upload', upload.single('file'), async (req, res) => {
   try {
     r = await query(
       `INSERT INTO invoices(application_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount,
-         file_path, original_name, file_type, ocr_status, ocr_raw, dup_flag, added_after_submit,
+         file_path, original_name, file_type, ocr_status, ocr_confidence, ocr_raw, dup_flag, added_after_submit,
          append_reason, append_status, append_requested_at, dedup_key)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         app.id, f.invoice_no || '', f.invoice_date || null, f.seller || '', f.buyer || '',
         toMoney(f.amount), toMoney(f.tax_amount), rel, req.file.originalname,
         path.extname(req.file.originalname).slice(1).toLowerCase(),
-        ocr.status, ocr.raw || '', dup ? 1 : 0, appended,
+        ocr.status, ocr.confidence || null, ocr.raw || '', dup ? 1 : 0, appended,
         appended ? appendReason : '', appendStatus, appended ? new Date() : null,
         // 草稿阶段不占用号码（允许先上传后修正）；提交/追加时占用，唯一索引兜底并发重复
         appended ? (f.invoice_no || null) : null
@@ -235,12 +242,12 @@ router.post('/append-upload', appendUploadMiddleware, async (req, res) => {
       const rel = path.relative(config.uploadDir, file.path).replace(/\\/g, '/');
       await conn.query(
         `INSERT INTO invoices(application_id, invoice_no, invoice_date, seller, buyer, amount, tax_amount,
-          file_path, original_name, file_size, file_type, ocr_status, ocr_raw, dup_flag,
+          file_path, original_name, file_size, file_type, ocr_status, ocr_confidence, ocr_raw, dup_flag,
           added_after_submit, append_reason, append_status, append_requested_at, dedup_key)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,0,1,'','staged',NULL,NULL)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,1,'','staged',NULL,NULL)`,
         [app.id, f.invoice_no || '', f.invoice_date || null, f.seller || '', f.buyer || '',
          toMoney(f.amount), toMoney(f.tax_amount), rel, file.originalname, file.size,
-         path.extname(file.originalname).slice(1).toLowerCase(), ocr.status, ocr.raw || '']
+         path.extname(file.originalname).slice(1).toLowerCase(), ocr.status, ocr.confidence || null, ocr.raw || '']
       );
     }
     await auditTx(conn, req, 'stage_append_invoices', 'application', app.id,
@@ -310,9 +317,11 @@ router.post('/supplements/submit', async (req, res) => {
     for (let i = 0; i < ids.length; i++) {
       const n = normalized[i];
       await conn.query(
-        `UPDATE invoices SET invoice_no=?, invoice_date=?, seller=?, buyer=?, amount=?, tax_amount=?,
+        `UPDATE invoices SET invoice_no=?, invoice_date=?, seller=?, buyer=?, amount=?,
+          tax_amount = COALESCE(?, tax_amount),
           append_reason=?, append_status=?, append_requested_at=NOW(), dedup_key=?, dup_flag=0,
           added_after_submit=1 WHERE id=? AND append_status='staged'`,
+        // 税额非必填：前端未提供时保留 OCR 已识别的税额，不被空值覆盖
         [n.invoice_no, n.invoice_date, n.seller, n.buyer, n.amount, n.tax_amount,
          n.append_reason, appendStatus, n.invoice_no, ids[i]]
       );
