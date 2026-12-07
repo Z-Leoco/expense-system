@@ -68,6 +68,9 @@ router.get('/invoice/:id', async (req, res) => {
   const inv = (await query('SELECT * FROM invoices WHERE id = ?', [req.params.id]))[0];
   if (!inv) return res.status(404).json({ error: '文件不存在' });
   const app = (await query('SELECT * FROM applications WHERE id = ?', [inv.application_id]))[0];
+  if (inv.append_status === 'staged' && app?.applicant_id !== req.user.id) {
+    return res.status(403).json({ error: '暂存发票仅申请人本人可访问' });
+  }
   if (!(await canAccess(app, req.user))) return res.status(403).json({ error: '无权访问该文件' });
   sendStored(res, inv.file_path, inv.original_name, req.query.download === '1');
 });
@@ -143,7 +146,7 @@ router.get('/application/:id/zip', async (req, res) => {
   if (!(await canAccess(app, req.user))) return res.status(403).json({ error: '无权下载该申请的文件' });
 
   const invoices = await query(
-    "SELECT id, file_path, original_name FROM invoices WHERE application_id = ? AND append_status <> 'pending' ORDER BY id",
+    "SELECT id, file_path, original_name FROM invoices WHERE application_id = ? AND append_status NOT IN ('pending','staged') ORDER BY id",
     [app.id]
   );
   const vouchers = await query(

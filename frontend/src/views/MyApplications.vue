@@ -30,9 +30,9 @@
             <td class="flex">
               <button v-if="['draft','rejected'].includes(a.status)" class="btn btn-sm"
                       @click="$router.push(a.type === 'expense' ? `/expense/${a.id}/edit` : `/apply/${a.id}/edit`)">编辑</button>
-              <button v-if="a.status === 'draft'" class="btn btn-sm btn-danger" @click="remove(a)">删除</button>
+              <button v-if="['draft','cancelled'].includes(a.status)" class="btn btn-sm btn-danger" @click="remove(a)">删除</button>
               <button v-if="a.status === 'approving'" class="btn btn-sm btn-danger" @click="cancel(a)">撤回</button>
-              <button v-if="['approving','finance_review','approved','paid'].includes(a.status)"
+              <button v-if="['approving','finance_review','approved','paid','archived'].includes(a.status)"
                       class="btn btn-sm" @click="$router.push(`/apply/${a.id}#append`)">追加发票</button>
             </td>
           </tr>
@@ -65,10 +65,11 @@ async function cancel(a) {
   } catch (e) { toast(e.message, 'err'); }
 }
 async function remove(a) {
-  if (!confirm(`确认删除草稿 ${a.app_no}「${a.title}」？\n删除后不可恢复，已上传的附件将一并删除。`)) return;
+  const label = a.status === 'cancelled' ? '已撤回申请' : '草稿';
+  if (!confirm(`确认删除${label} ${a.app_no}「${a.title}」？\n删除后不可恢复，已上传的附件将一并删除。`)) return;
   try {
     await api.del(`/applications/${a.id}`);
-    toast('草稿已删除');
+    toast(`${label}已删除`);
     load();
   } catch (e) { toast(e.message, 'err'); }
 }

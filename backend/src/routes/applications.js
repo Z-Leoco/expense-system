@@ -10,8 +10,8 @@ router.use(authRequired);
 
 const LIST_SQL = `
   SELECT a.*, u.name AS applicant_name, d.name AS department_name,
-    (SELECT COUNT(*) FROM invoices i WHERE i.application_id = a.id AND i.append_status <> 'pending') AS invoice_count,
-    (SELECT COUNT(*) FROM invoices i WHERE i.application_id = a.id AND i.dup_flag = 1 AND i.append_status <> 'pending') AS dup_count
+    (SELECT COUNT(*) FROM invoices i WHERE i.application_id = a.id AND i.append_status NOT IN ('pending','staged')) AS invoice_count,
+    (SELECT COUNT(*) FROM invoices i WHERE i.application_id = a.id AND i.dup_flag = 1 AND i.append_status NOT IN ('pending','staged')) AS dup_count
   FROM applications a
   LEFT JOIN users u ON u.id = a.applicant_id
   LEFT JOIN departments d ON d.id = a.department_id`;
@@ -74,11 +74,14 @@ router.get('/:id', async (req, res) => {
   }
 
   // 待财务复核的追加发票不进入正式发票台账，单独返回 supplements
-  const invoices = await query("SELECT * FROM invoices WHERE application_id = ? AND append_status <> 'pending' ORDER BY id", [app.id]);
+  const invoices = await query("SELECT * FROM invoices WHERE application_id = ? AND append_status NOT IN ('pending','staged') ORDER BY id", [app.id]);
   const supplements = await query("SELECT * FROM invoices WHERE application_id = ? AND append_status = 'pending' ORDER BY append_requested_at DESC", [app.id]);
+  const stagedInvoices = engine.sameId(app.applicant_id, req.user.id)
+    ? await query("SELECT * FROM invoices WHERE application_id=? AND append_status='staged' ORDER BY id", [app.id])
+    : [];
   // OCR 识别出的发票金额合计：未识别出金额的发票按 0 计入，不阻塞详情页
   const invoiceSummary = (await query(
-    'SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS total FROM invoices WHERE application_id = ? AND append_status <> \'pending\'',
+    'SELECT COALESCE(SUM(COALESCE(amount, 0)), 0) AS total FROM invoices WHERE application_id = ? AND append_status NOT IN (\'pending\',\'staged\')',
     [app.id]
   ))[0];
   app.invoice_amount_total = Number(Number(invoiceSummary.total || 0).toFixed(2));
@@ -103,17 +106,19 @@ router.get('/:id', async (req, res) => {
     sheet = await loadSheet(app.id);
     if (!sheet) sheet = { data: applicationToPaymentSheet(app), updated_at: null, synthetic: true };
   }
-  res.json({ application: app, steps, invoices, payment, items, attachments, supplements, sheet });
+  res.json({ application: app, steps, invoices, payment, items, attachments, supplements, stagedInvoices, sheet });
 });
 
-// 删除草稿（仅申请人本人、仅草稿状态；级联清理发票/明细/附件及磁盘文件）
+// 删除草稿或已撤回申请（仅申请人本人；级联清理发票/明细/附件及磁盘文件）
 router.delete('/:id', async (req, res) => {
   const fs = require('fs');
   const path = require('path');
   const config = require('../config');
   const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
   if (!app || app.applicant_id !== req.user.id) return res.status(404).json({ error: '申请不存在' });
-  if (app.status !== 'draft') return res.status(400).json({ error: '仅草稿状态的申请可删除' });
+  if (!['draft', 'cancelled'].includes(app.status)) {
+    return res.status(400).json({ error: '仅草稿或已撤回状态的申请可删除' });
+  }
 
   const files = [
     ...(await query('SELECT file_path FROM invoices WHERE application_id = ?', [app.id])),
@@ -122,6 +127,11 @@ router.delete('/:id', async (req, res) => {
   const conn = await getConn();
   try {
     await conn.beginTransaction();
+    const [locked] = await conn.query('SELECT status FROM applications WHERE id=? FOR UPDATE', [app.id]);
+    if (!locked.length || !['draft', 'cancelled'].includes(locked[0].status)) {
+      await conn.rollback();
+      return res.status(409).json({ error: '申请状态已变化，当前不可删除' });
+    }
     await conn.query('DELETE FROM invoices WHERE application_id = ?', [app.id]);
     await conn.query('DELETE FROM expense_items WHERE application_id = ?', [app.id]);
     await conn.query('DELETE FROM attachments WHERE application_id = ?', [app.id]);
@@ -138,7 +148,8 @@ router.delete('/:id', async (req, res) => {
   for (const f of files) {
     fs.promises.unlink(path.join(config.uploadDir, f.file_path)).catch(() => {});
   }
-  await audit(req, 'delete_draft', 'application', app.id, { app_no: app.app_no, title: app.title });
+  await audit(req, app.status === 'cancelled' ? 'delete_cancelled' : 'delete_draft', 'application', app.id,
+    { app_no: app.app_no, title: app.title, previous_status: app.status });
   res.json({ ok: true });
 });
 
@@ -275,7 +286,7 @@ router.post('/:id/submit', async (req, res) => {
   // 空发票号码不得提交：否则查重条件 invoice_no <> '' 会直接跳过，等于获得一张无法查重的发票。
   // 上传不阻断（OCR 可能识别失败），但提交前必须补录号码。
   const blankNos = await query(
-    "SELECT id FROM invoices WHERE application_id = ? AND invoice_no = '' AND append_status <> 'pending'",
+    "SELECT id FROM invoices WHERE application_id = ? AND invoice_no = '' AND append_status NOT IN ('pending','staged')",
     [app.id]
   );
   if (blankNos.length) {
@@ -287,7 +298,7 @@ router.post('/:id/submit', async (req, res) => {
   // 本申请内部发票号码查重（兜底：即使绕过上传接口，也不能提交同号发票）
   const internalDups = await query(
     `SELECT invoice_no, COUNT(*) c FROM invoices
-     WHERE application_id = ? AND invoice_no <> '' AND append_status <> 'pending'
+     WHERE application_id = ? AND invoice_no <> '' AND append_status NOT IN ('pending','staged')
      GROUP BY invoice_no HAVING COUNT(*) > 1`, [app.id]
   );
   if (internalDups.length) {
@@ -300,8 +311,8 @@ router.post('/:id/submit', async (req, res) => {
   const dups = await query(
     `SELECT i.invoice_no, o.app_no AS other_app_no FROM invoices i
      JOIN applications o ON o.id = i.application_id
-     WHERE i.invoice_no <> '' AND o.status NOT IN ('rejected','cancelled') AND i.application_id <> ?
-       AND i.invoice_no IN (SELECT invoice_no FROM invoices WHERE application_id = ? AND invoice_no <> '')`,
+     WHERE i.invoice_no <> '' AND i.append_status<>'staged' AND o.status NOT IN ('rejected','cancelled') AND i.application_id <> ?
+       AND i.invoice_no IN (SELECT invoice_no FROM invoices WHERE application_id = ? AND invoice_no <> '' AND append_status<>'staged')`,
     [app.id, app.id]
   );
   if (dups.length) {
@@ -340,7 +351,7 @@ router.post('/:id/submit', async (req, res) => {
     const financeScope = await engine.detectFinanceScope(steps);
     // 占用发票号码：数据库唯一索引兜底并发重复报销；重复占用会触发 ER_DUP_ENTRY
     await conn.query(
-      "UPDATE invoices SET dedup_key = NULLIF(invoice_no, '') WHERE application_id = ? AND append_status <> 'pending'",
+      "UPDATE invoices SET dedup_key = NULLIF(invoice_no, '') WHERE application_id = ? AND append_status NOT IN ('pending','staged')",
       [app.id]
     );
     const [submitted] = await conn.query(

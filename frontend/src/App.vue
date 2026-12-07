@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.1.0：可配置资金节点、报销分类附件与分公司财务工作台
-const APP_VERSION = '2.1.0';
+// 2.1.1：追加发票暂存/多选 PDF、详情拆分展示、分页与搜索等修正
+const APP_VERSION = '2.1.1';
 
 const route = useRoute();
 const router = useRouter();

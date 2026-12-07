@@ -15,6 +15,7 @@
       </table>
       <div v-if="!list.length" class="empty">暂无付款记录</div>
     </div>
+    <Pagination :total="total" :page="page" :page-size="pageSize" :options="[20, 50, 100]" @change="changePage" />
   </div>
 </template>
 
@@ -22,10 +23,21 @@
 import { ref, onMounted } from 'vue';
 import { api } from '../api';
 import { fmtMoney, fmtTime } from '../store';
+import Pagination from '../components/Pagination.vue';
 
 const list = ref([]);
-onMounted(async () => {
-  const r = await api.get('/finance/payments');
+const total = ref(0);
+const page = ref(1);
+const pageSize = ref(20);
+async function load() {
+  const r = await api.get(`/finance/payments?page=${page.value}&pageSize=${pageSize.value}`);
   list.value = r.list;
-});
+  total.value = Number(r.total ?? r.list.length);
+}
+function changePage({ page: p, pageSize: size }) {
+  page.value = p;
+  pageSize.value = size;
+  load();
+}
+onMounted(load);
 </script>

@@ -202,11 +202,11 @@ async function migrate() {
   // 发票：提交后追加的标记
   await ensureColumn('invoices', 'added_after_submit',
     "added_after_submit TINYINT NOT NULL DEFAULT 0 COMMENT '1=提交审批后追加的发票' AFTER dup_flag");
-  // 追加发票理由与财务复核状态：none=正常/随原流程，pending=待财务复核，approved=已同意
+  // 追加发票：staged=上传暂存（可编辑、不占号），pending=待财务复核，none/approved=正式发票
   await ensureColumn('invoices', 'append_reason',
     "append_reason VARCHAR(500) NOT NULL DEFAULT '' COMMENT '追加发票理由' AFTER added_after_submit");
   await ensureColumn('invoices', 'append_status',
-    "append_status VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT 'none正常 pending待财务复核 approved已同意' AFTER append_reason");
+    "append_status VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT 'staged暂存 none正常 pending待复核 approved已同意' AFTER append_reason");
   await ensureColumn('invoices', 'append_requested_at',
     "append_requested_at DATETIME NULL COMMENT '追加申请时间' AFTER append_status");
   await ensureColumn('invoices', 'append_reviewed_by',
@@ -315,7 +315,7 @@ async function migrate() {
   // 回填占用关系：仅有效申请占用发票号，重复的历史号码不占用（由提交时查重继续拦截并需人工裁定）
   await query('UPDATE invoices SET dedup_key = NULL');
   const dupNos = await query(
-    "SELECT invoice_no FROM invoices WHERE invoice_no <> '' GROUP BY invoice_no HAVING COUNT(*) > 1"
+    "SELECT invoice_no FROM invoices WHERE invoice_no <> '' AND append_status<>'staged' GROUP BY invoice_no HAVING COUNT(*) > 1"
   );
   if (dupNos.length) {
     console.warn(`[migrate] 发现 ${dupNos.length} 个历史重复发票号码，dedup_key 置空，请人工核查`);
@@ -323,7 +323,7 @@ async function migrate() {
   const occupyParams = [];
   let occupySql = `UPDATE invoices i JOIN applications a ON a.id = i.application_id
     SET i.dedup_key = i.invoice_no
-    WHERE i.invoice_no <> '' AND a.status NOT IN ('rejected','cancelled')`;
+    WHERE i.invoice_no <> '' AND i.append_status<>'staged' AND a.status NOT IN ('rejected','cancelled')`;
   if (dupNos.length) {
     occupySql += ' AND i.invoice_no NOT IN (?)';
     occupyParams.push(dupNos.map(d => d.invoice_no));

@@ -22,6 +22,7 @@
         </tbody>
       </table>
     </div>
+    <Pagination :total="total" :page="page" :page-size="pageSize" :options="[20, 50, 100]" @change="changePage" />
 
     <div v-if="editing" class="modal-mask" @click.self="editing = null">
       <div class="modal">
@@ -67,17 +68,32 @@
 import { ref, onMounted, inject } from 'vue';
 import { api } from '../api';
 import { ROLE_LABEL } from '../store';
+import Pagination from '../components/Pagination.vue';
 
 const toast = inject('toast');
 const ROLES = ['applicant', 'approver', 'cashier', 'finance', 'branch_finance', 'admin'];
 const list = ref([]);
 const departments = ref([]);
 const editing = ref(null);
+const total = ref(0);
+const page = ref(1);
+const pageSize = ref(20);
 
 async function load() {
-  const [u, d] = await Promise.all([api.get('/admin/users'), api.get('/admin/departments')]);
+  const params = new URLSearchParams({ paginate: '1', page: String(page.value), pageSize: String(pageSize.value) });
+  const [u, d] = await Promise.all([api.get(`/admin/users?${params}`), api.get('/admin/departments')]);
   list.value = u.list;
   departments.value = d.list;
+  total.value = Number(u.total ?? u.list.length);
+  if (!list.value.length && total.value > 0 && page.value > 1) {
+    page.value -= 1;
+    await load();
+  }
+}
+function changePage({ page: p, pageSize: size }) {
+  page.value = p;
+  pageSize.value = size;
+  load();
 }
 
 function openEdit(u) {

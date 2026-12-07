@@ -12,21 +12,26 @@ router.use(authRequired, requireBusinessRole('approver', 'cashier', 'finance', '
 // 待我审批：指定给我的步骤 + 我具备的角色的角色级步骤，且申请人不是本人
 router.get('/pending', async (req, res) => {
   const roles = req.user.roles.filter(r => ['approver', 'cashier', 'finance', 'branch_finance', 'admin'].includes(r));
+  const pageSize = [20, 50, 100].includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 20;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const fromSql = `FROM approval_steps s
+     JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order AND a.status = 'approving'
+     JOIN users u ON u.id = a.applicant_id
+     LEFT JOIN departments d ON d.id = a.department_id`;
+  const whereSql = `WHERE s.status = 'pending'
+       AND a.applicant_id <> ?
+       AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))`;
+  const params = [req.user.id, req.user.id, roles.length ? roles : ['']];
+  const total = Number((await query(`SELECT COUNT(*) c ${fromSql} ${whereSql}`, params))[0].c || 0);
   const list = await query(
     `SELECT a.id, a.app_no, a.title, a.amount, a.payee_name, a.submitted_at, a.status, a.type,
             u.name AS applicant_name, d.name AS department_name,
             s.id AS step_id, s.step_name, s.step_order
-     FROM approval_steps s
-     JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order AND a.status = 'approving'
-     JOIN users u ON u.id = a.applicant_id
-     LEFT JOIN departments d ON d.id = a.department_id
-     WHERE s.status = 'pending'
-       AND a.applicant_id <> ?
-       AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))
-     ORDER BY a.submitted_at ASC LIMIT 200`,
-    [req.user.id, req.user.id, roles.length ? roles : ['']]
+     ${fromSql} ${whereSql}
+     ORDER BY a.submitted_at ASC, s.id ASC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]
   );
-  res.json({ list });
+  res.json({ list, total, page, pageSize });
 });
 
 // 待我审批红点计数（规则与 pending 列表一致）
@@ -43,19 +48,34 @@ router.get('/count', async (req, res) => {
   res.json({ count: Number(rows[0].c || 0) });
 });
 
-// 我已办理的审批
+// 我已办理的审批：处理日期、标题模糊、申请人姓名/账号筛选，后端分页。
 router.get('/done', async (req, res) => {
+  const pageSize = [20, 50, 100].includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 20;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const fromSql = `FROM approval_steps s
+     JOIN applications a ON a.id = s.application_id
+     JOIN users u ON u.id = a.applicant_id`;
+  const conditions = ["s.status IN ('approved','rejected')", '(s.acted_by = ? OR s.approver_id = ? OR s.original_approver_id = ?)'];
+  const params = [req.user.id, req.user.id, req.user.id];
+  const date = String(req.query.date || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) { conditions.push('DATE(s.acted_at)=?'); params.push(date); }
+  const title = String(req.query.title || '').trim();
+  if (title) { conditions.push('a.title LIKE ?'); params.push(`%${title}%`); }
+  const applicant = String(req.query.applicant || '').trim();
+  if (applicant) {
+    conditions.push('(u.name LIKE ? OR u.username LIKE ?)');
+    params.push(`%${applicant}%`, `%${applicant}%`);
+  }
+  const whereSql = 'WHERE ' + conditions.join(' AND ');
+  const total = Number((await query(`SELECT COUNT(*) c ${fromSql} ${whereSql}`, params))[0].c || 0);
   const list = await query(
     `SELECT a.id, a.app_no, a.title, a.amount, a.status, u.name AS applicant_name,
-            s.step_name, s.status AS step_status, s.comment, s.acted_at
-     FROM approval_steps s
-     JOIN applications a ON a.id = s.application_id
-     JOIN users u ON u.id = a.applicant_id
-     WHERE s.status IN ('approved','rejected') AND (s.acted_by = ? OR s.approver_id = ? OR s.original_approver_id = ?)
-     ORDER BY s.acted_at DESC LIMIT 200`,
-    [req.user.id, req.user.id, req.user.id]
+            s.id AS step_id, s.step_name, s.status AS step_status, s.comment, s.acted_at
+     ${fromSql} ${whereSql}
+     ORDER BY s.acted_at DESC, s.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]
   );
-  res.json({ list });
+  res.json({ list, total, page, pageSize });
 });
 
 // 审批动作：approve / reject（驳回必须填原因）

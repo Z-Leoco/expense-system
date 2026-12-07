@@ -18,6 +18,7 @@
         </tbody>
       </table>
     </div>
+    <Pagination :total="total" :page="page" :page-size="pageSize" :options="[20, 50, 100]" @change="changePage" />
 
     <div v-if="editing" class="modal-mask" @click.self="editing = null">
       <div class="modal">
@@ -41,16 +42,31 @@
 <script setup>
 import { ref, onMounted, inject } from 'vue';
 import { api } from '../api';
+import Pagination from '../components/Pagination.vue';
 
 const toast = inject('toast');
 const list = ref([]);
 const users = ref([]);
 const editing = ref(null);
+const total = ref(0);
+const page = ref(1);
+const pageSize = ref(20);
 
 async function load() {
-  const [d, u] = await Promise.all([api.get('/admin/departments'), api.get('/admin/user-options')]);
+  const params = new URLSearchParams({ paginate: '1', page: String(page.value), pageSize: String(pageSize.value) });
+  const [d, u] = await Promise.all([api.get(`/admin/departments?${params}`), api.get('/admin/user-options')]);
   list.value = d.list;
   users.value = u.list;
+  total.value = Number(d.total ?? d.list.length);
+  if (!list.value.length && total.value > 0 && page.value > 1) {
+    page.value -= 1;
+    await load();
+  }
+}
+function changePage({ page: p, pageSize: size }) {
+  page.value = p;
+  pageSize.value = size;
+  load();
 }
 function openEdit(d) {
   editing.value = d ? { ...d } : { name: '', manager_id: null };

@@ -26,7 +26,8 @@
         </template>
         <template v-else>
           <div class="muted">收款单位：{{ app.payee_name }}</div>
-          <div class="muted">收款账户：{{ app.payee_bank }} {{ app.payee_account }}</div>
+          <div class="muted">收款账号：{{ app.payee_account || '-' }}</div>
+          <div class="muted">开户行：{{ app.payee_bank || '-' }}</div>
         </template>
         <div class="muted">提交时间：{{ fmtTime(app.submitted_at) }}</div>
         <div class="muted" v-if="app.finance_comment">出纳意见：{{ app.finance_comment }}</div>
@@ -134,7 +135,6 @@
           </tbody>
         </table>
       </div>
-      <p class="muted mb">其他附件不做 OCR、不参与发票查重；随申请单一同审批。</p>
     </div>
 
     <!-- 待财务复核的追加发票 -->
@@ -158,28 +158,44 @@
       <p class="muted mb">财务同意前，这些发票不会计入正式发票台账、发票金额合计或打包下载。</p>
     </div>
 
-    <!-- 追加发票（提交后 / 已归档补票） -->
+    <!-- 追加发票：批量 PDF 上传后先暂存，核对修改并点击提交后才冻结 -->
     <div class="card" v-if="canAppend && app.applicant_id === store.user.id" id="append">
       <h3>{{ app.status === 'archived' ? '补充发票（已归档）' : '追加发票' }}</h3>
       <p class="muted mb">
-        <template v-if="['approving', 'finance_review'].includes(app.status)">
-          申请仍在审批流程中，追加的发票将随当前审批/财务流程一并审核，不进入单独的追加复核区。
-        </template>
-        <template v-else>
-          本申请已完成审批{{ app.status === 'archived' ? '并归档' : '' }}。提交后由财务在「员工工作台 → 追加发票申请」复核：
-          同意后正式加入本申请；驳回则删除该发票，您可重新上传。
-        </template>
+        上传后仅暂存，不会立即冻结或进入正式台账。请核对 OCR 信息并填写每张发票的追加理由，再点击“提交发票”。
+        {{ ['approved', 'paid', 'archived'].includes(app.status) ? '提交后由财务复核，同意后正式加入本申请。' : '提交后随当前审批流程处理。' }}
       </p>
-      <div class="form-row">
-        <label>追加理由 <span class="req">*</span></label>
-        <textarea v-model="appendReason" rows="2" maxlength="500"
-                  placeholder="请说明为什么需要追加这张发票，例如：报销时遗漏、后补收到电子发票等"></textarea>
+      <div class="flex mb">
+        <label class="btn btn-sm btn-primary">
+          {{ uploading ? '识别中...' : '📎 上传发票（仅 PDF，可多选）' }}
+          <input type="file" hidden multiple accept=".pdf,application/pdf" :disabled="uploading || submittingAppend" @change="appendInvoice" />
+        </label>
+        <button class="btn btn-sm btn-primary" :disabled="!stagedInvoices.length || uploading || submittingAppend" @click="submitStagedInvoices">
+          {{ submittingAppend ? '提交中...' : '提交发票' }}
+        </button>
       </div>
-      <label class="btn btn-sm btn-primary">
-        {{ uploading ? '识别中...' : (appendNeedsReview ? '📤 提交追加发票申请' : '📎 上传发票（图片/PDF/OFD）') }}
-        <input type="file" hidden accept=".jpg,.jpeg,.png,.bmp,.webp,.pdf,.ofd" :disabled="uploading" @change="appendInvoice" />
-      </label>
-      <p class="muted" style="margin:8px 0 0">重复发票会被直接拒绝，不会保存到本申请。</p>
+      <p class="muted mb">单次最多 20 个 PDF；重复号码、空号码或缺少追加理由会在正式提交时拦截。</p>
+
+      <div v-for="inv in stagedInvoices" :key="inv.id" class="append-invoice">
+        <div class="flex-between">
+          <div><a href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a> <span class="tag tag-orange">暂存</span></div>
+          <button class="btn btn-sm btn-danger" :disabled="submittingAppend" @click="removeInvoice(inv)">删除</button>
+        </div>
+        <div class="grid grid-3 mt">
+          <div class="form-row"><label>发票号码 <span class="req">*</span></label><input v-model="inv.invoice_no" maxlength="40" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>开票日期</label><input v-model="inv.invoice_date" type="date" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>价税合计</label><input v-model="inv.amount" type="number" min="0" step="0.01" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>销售方</label><input v-model="inv.seller" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>购买方</label><input v-model="inv.buyer" @change="saveStaged(inv)" /></div>
+          <div class="form-row"><label>税额</label><input v-model="inv.tax_amount" type="number" min="0" step="0.01" @change="saveStaged(inv)" /></div>
+        </div>
+        <div class="form-row">
+          <label>追加理由 <span class="req">*</span></label>
+          <textarea v-model="inv.append_reason" rows="2" maxlength="500" @change="saveStaged(inv)"
+                    placeholder="例如：报销时遗漏、后补收到电子发票等"></textarea>
+        </div>
+      </div>
+      <div v-if="!stagedInvoices.length" class="empty">暂无待提交的暂存发票</div>
     </div>
 
     <div class="card">
@@ -238,12 +254,12 @@ const items = ref([]);
 const attachments = ref([]);
 const payment = ref(null);
 const supplements = ref([]);
+const stagedInvoices = ref([]);
 const sheet = ref(null);
 const uploading = ref(false);
-const appendReason = ref('');
+const submittingAppend = ref(false);
 
-const canAppend = computed(() => app.value && ['approving', 'finance_review', 'approved', 'paid'].includes(app.value.status));
-const appendNeedsReview = computed(() => app.value && ['approved', 'paid'].includes(app.value.status));
+const canAppend = computed(() => app.value && ['approving', 'finance_review', 'approved', 'paid', 'archived'].includes(app.value.status));
 const sourceFile = computed(() => attachments.value.find(a => a.kind === 'source'));
 const otherAttachments = computed(() => attachments.value.filter(a => a.kind === 'other'));
 const canDownloadPackage = computed(() => invoices.value.length > 0 || attachments.value.some(a => ['voucher','item'].includes(a.kind)) || !!sheet.value?.data);
@@ -255,7 +271,7 @@ const skippedLabel = (s) => String(s.comment || '').includes('本人') ? '自审
 const assigneeLabel = (s) => {
   if (s.acted_by_name && s.status !== 'pending') return `处理人：${s.acted_by_name}`;
   if (s.approver_name) return s.approver_name;
-  if (s.role_required) return `需「${roleLabel(s.role_required)}」角色处理`;
+  if (s.role_required) return `需「${roleLabel(s.role_required)}」处理`;
   return s.approver_id ? '审批人账号不可用' : '审批人未配置';
 };
 const stepLabel = (s) => ({ pending: '待处理', approved: '已通过', rejected: '已驳回', skipped: '已跳过' }[s.status] || s.status);
@@ -275,32 +291,70 @@ async function load() {
   attachments.value = r.attachments || [];
   payment.value = r.payment;
   supplements.value = r.supplements || [];
+  stagedInvoices.value = (r.stagedInvoices || []).map(i => ({
+    ...i, invoice_date: i.invoice_date ? String(i.invoice_date).slice(0, 10) : ''
+  }));
   sheet.value = r.sheet || null;
 }
 
 async function appendInvoice(e) {
-  const file = e.target.files[0];
+  const files = [...e.target.files];
   e.target.value = '';
-  if (!file) return;
-  if (!appendReason.value.trim()) {
-    toast('请先填写追加理由，再选择发票文件', 'err');
+  if (!files.length) return;
+  if (files.length > 20) { toast('一次最多上传 20 个 PDF 文件', 'err'); return; }
+  if (files.some(f => !f.name.toLowerCase().endsWith('.pdf'))) {
+    toast('追加发票仅支持 .pdf 文件，请重新选择', 'err');
     return;
   }
   uploading.value = true;
   try {
     const fd = new FormData();
     fd.append('application_id', app.value.id);
-    fd.append('append_reason', appendReason.value.trim());
-    fd.append('file', file);
-    const r = await api.upload('/invoices/upload', fd);
-    if (r.warning) toast(r.warning, 'err');
-    else toast(r.message || (r.requires_finance_review ? '已提交追加发票申请，待财务复核' : '发票已补充上传'));
-    appendReason.value = '';
-    load();
+    files.forEach(f => fd.append('files', f));
+    const r = await api.upload('/invoices/append-upload', fd);
+    stagedInvoices.value = (r.list || []).map(i => ({
+      ...i, invoice_date: i.invoice_date ? String(i.invoice_date).slice(0, 10) : ''
+    }));
+    toast(r.message || `已暂存 ${files.length} 个 PDF`);
   } catch (err) {
     toast(err.message, 'err');
   } finally {
     uploading.value = false;
+  }
+}
+
+async function saveStaged(inv) {
+  try {
+    const r = await api.put(`/invoices/${inv.id}`, inv);
+    Object.assign(inv, r.invoice, {
+      invoice_date: r.invoice.invoice_date ? String(r.invoice.invoice_date).slice(0, 10) : ''
+    });
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+async function submitStagedInvoices() {
+  const missingNo = stagedInvoices.value.find(i => !String(i.invoice_no || '').trim());
+  if (missingNo) { toast(`请填写发票 ${missingNo.original_name} 的发票号码`, 'err'); return; }
+  const missingReason = stagedInvoices.value.find(i => !String(i.append_reason || '').trim());
+  if (missingReason) { toast(`请填写发票 ${missingReason.original_name} 的追加理由`, 'err'); return; }
+  if (!confirm(`确认提交 ${stagedInvoices.value.length} 张发票？提交后将冻结本批发票信息。`)) return;
+  submittingAppend.value = true;
+  try {
+    const r = await api.post('/invoices/supplements/submit', {
+      application_id: app.value.id,
+      invoices: stagedInvoices.value.map(i => ({
+        id: i.id, invoice_no: i.invoice_no, invoice_date: i.invoice_date,
+        seller: i.seller, buyer: i.buyer, amount: i.amount, tax_amount: i.tax_amount,
+        append_reason: i.append_reason
+      }))
+    });
+    toast(r.message || '发票已提交');
+    await load();
+    window.dispatchEvent(new Event('finance-todo-refresh'));
+  } catch (err) {
+    toast(err.message, 'err');
+  } finally {
+    submittingAppend.value = false;
   }
 }
 
@@ -318,6 +372,7 @@ onMounted(load);
 
 <style scoped>
 .invoice-total { display: inline-block; margin-left: 24px; }
+.append-invoice { border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
 @media (max-width: 768px) {
   .invoice-total { display: block; margin-left: 0; margin-top: 6px; }
 }

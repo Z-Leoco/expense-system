@@ -10,18 +10,29 @@ router.use(authRequired);
 const ROLES = ['applicant', 'approver', 'cashier', 'finance', 'branch_finance', 'admin'];
 const NODE_TYPES = ['approval', 'cashier_review', 'payment', 'archive'];
 
+function pagination(req, allowed, defaultSize) {
+  const requested = Number(req.query.pageSize);
+  const pageSize = allowed.includes(requested) ? requested : defaultSize;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
 // ---------- 用户管理 ----------
 router.get('/users', requireRole('admin'), async (req, res) => {
-  const users = await query(
-    `SELECT u.id, u.username, u.name, u.email, u.phone, u.department_id, u.status, u.created_at,
+  const paginated = req.query.paginate === '1';
+  const { page, pageSize, offset } = pagination(req, [20, 50, 100], 20);
+  let sql = `SELECT u.id, u.username, u.name, u.email, u.phone, u.department_id, u.status, u.created_at,
             d.name AS department_name,
             GROUP_CONCAT(r.role) AS roles
      FROM users u
      LEFT JOIN departments d ON d.id = u.department_id
      LEFT JOIN user_roles r ON r.user_id = u.id
-     GROUP BY u.id ORDER BY u.id`
-  );
-  res.json({ list: users.map(u => ({ ...u, roles: u.roles ? u.roles.split(',') : [] })) });
+     GROUP BY u.id ORDER BY u.id`;
+  const params = [];
+  if (paginated) { sql += ' LIMIT ? OFFSET ?'; params.push(pageSize, offset); }
+  const users = await query(sql, params);
+  const total = paginated ? Number((await query('SELECT COUNT(*) c FROM users'))[0].c || 0) : users.length;
+  res.json({ list: users.map(u => ({ ...u, roles: u.roles ? u.roles.split(',') : [] })), total, page, pageSize });
 });
 
 router.post('/users', requireRole('admin'), async (req, res) => {
@@ -129,12 +140,16 @@ router.delete('/users/:id', requireRole('admin'), async (req, res) => {
 
 // ---------- 部门管理 ----------
 router.get('/departments', requireRole('admin', 'approver'), async (req, res) => {
-  const list = await query(
-    `SELECT d.*, u.name AS manager_name,
+  const paginated = req.query.paginate === '1';
+  const { page, pageSize, offset } = pagination(req, [20, 50, 100], 20);
+  let sql = `SELECT d.*, u.name AS manager_name,
        (SELECT COUNT(*) FROM users x WHERE x.department_id = d.id) AS user_count
-     FROM departments d LEFT JOIN users u ON u.id = d.manager_id ORDER BY d.id`
-  );
-  res.json({ list });
+     FROM departments d LEFT JOIN users u ON u.id = d.manager_id ORDER BY d.id`;
+  const params = [];
+  if (paginated) { sql += ' LIMIT ? OFFSET ?'; params.push(pageSize, offset); }
+  const list = await query(sql, params);
+  const total = paginated ? Number((await query('SELECT COUNT(*) c FROM departments'))[0].c || 0) : list.length;
+  res.json({ list, total, page, pageSize });
 });
 
 router.post('/departments', requireRole('admin'), async (req, res) => {
@@ -404,15 +419,20 @@ router.delete('/flows/:id', requireRole('admin'), async (req, res) => {
 // ---------- 审计日志 ----------
 router.get('/audit-logs', requireRole('admin'), async (req, res) => {
   const kw = (`${req.query.q || ''}`).trim();
-  let sql = 'SELECT * FROM audit_logs';
+  const { page, pageSize, offset } = pagination(req, [50, 100, 200], 50);
+  let where = '';
   const params = [];
   if (kw) {
-    sql += ' WHERE user_name LIKE ? OR action LIKE ? OR entity_id LIKE ? OR detail LIKE ?';
+    where = ' WHERE user_name LIKE ? OR action LIKE ? OR entity_id LIKE ? OR detail LIKE ?';
     const like = `%${kw}%`;
     params.push(like, like, like, like);
   }
-  sql += ' ORDER BY id DESC LIMIT 300';
-  res.json({ list: await query(sql, params) });
+  const total = Number((await query(`SELECT COUNT(*) c FROM audit_logs${where}`, params))[0].c || 0);
+  const list = await query(
+    `SELECT * FROM audit_logs${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, offset]
+  );
+  res.json({ list, total, page, pageSize });
 });
 
 // 用户选项（供下拉）：仅系统管理员与审批人可枚举，避免全员拉取公司账号清单

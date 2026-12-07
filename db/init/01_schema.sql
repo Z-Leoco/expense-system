@@ -134,7 +134,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   dup_flag TINYINT NOT NULL DEFAULT 0 COMMENT '1=与其他有效申请中的发票重复',
   added_after_submit TINYINT NOT NULL DEFAULT 0 COMMENT '1=提交审批后追加的发票',
   append_reason VARCHAR(500) NOT NULL DEFAULT '' COMMENT '追加发票理由',
-  append_status VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT 'none正常 pending待财务复核 approved已同意',
+  append_status VARCHAR(20) NOT NULL DEFAULT 'none' COMMENT 'staged上传暂存 none正常 pending待财务复核 approved已同意',
   append_requested_at DATETIME NULL COMMENT '追加申请时间',
   append_reviewed_by INT NULL COMMENT '追加复核人',
   append_reviewed_at DATETIME NULL COMMENT '追加复核时间',
