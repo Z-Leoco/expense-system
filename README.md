@@ -7,7 +7,7 @@
 PC 与手机共用一套响应式 Web 界面，支持 PWA 添加到主屏幕；前后端、数据库和备份任务通过 Docker Compose 一键启动，业务数据独立持久化。
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/Version-2.1.0-blue">
+  <img alt="Version" src="https://img.shields.io/badge/Version-2.1.1-blue">
   <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white">
   <img alt="Node.js" src="https://img.shields.io/badge/Node.js-Express-339933?logo=nodedotjs&logoColor=white">
   <img alt="MySQL" src="https://img.shields.io/badge/MySQL-8.4-4479A1?logo=mysql&logoColor=white">
@@ -16,7 +16,7 @@ PC 与手机共用一套响应式 Web 界面，支持 PWA 添加到主屏幕；�
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-2ea44f">
 </p>
 
-**当前版本：v2.1.0** · [查看完整更新记录](CHANGELOG.md)
+**当前版本：v2.1.1** · [查看完整更新记录](CHANGELOG.md)
 
 ## 为什么选择这套系统
 
