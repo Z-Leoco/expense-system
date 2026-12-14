@@ -5,7 +5,7 @@
         <h3 style="margin:0">付款申请书（随本申请一起提交审批）</h3>
         <label class="hr-toggle"><input v-model="isHr" type="checkbox" /> 人力费用</label>
       </div>
-      <p class="muted mb">年/月/日自动填入当天且不可修改；合计金额与 9 位金额大写自动联动，其他选框均可填写。</p>
+      <p class="muted mb">除年月日和大写金额外，其他内容请仔细填写</p>
       <PaymentSheet v-model="sheet" />
     </div>
 
@@ -43,7 +43,7 @@
       <div class="flex-between mb">
         <div>
           <h3 style="margin:0">其他附件</h3>
-          <p class="muted" style="margin:6px 0 0">不限文件类型，不做 OCR；合计大小不超过 20MB（当前 {{ fmtSize(otherSize) }} / 20MB）。</p>
+          <p class="muted" style="margin:6px 0 0">合计大小不超过 20MB（当前 {{ fmtSize(otherSize) }} / 20MB）。</p>
         </div>
         <label class="btn btn-sm btn-primary">
           {{ otherUploading ? '上传中...' : '📎 上传其他附件' }}

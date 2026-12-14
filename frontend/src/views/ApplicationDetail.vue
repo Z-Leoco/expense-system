@@ -39,7 +39,6 @@
       </p>
       <p class="mt" v-if="canDownloadPackage">
         <a class="btn btn-sm" href="#" @click.prevent="openZip">🗂️ 一键打包下载发票/报销单</a>
-        <span class="muted">发票与{{ app.type === 'expense' ? '费用报销单' : '付款申请书' }}分文件夹保存，发票保留原始上传文件名</span>
       </p>
     </div>
 

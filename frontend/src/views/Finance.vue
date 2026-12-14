@@ -189,9 +189,14 @@ async function review(a, action) {
     toast('已处理'); load();
   } catch (e) { toast(e.message, 'err'); }
 }
+function currentLocalDateTime() {
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
 function openPay(apps) {
   payTargets.value = apps;
-  pay.value = { method: isBranchPage.value ? '备用金付款' : '银行转账', transaction_no: '', remark: '', paid_at: new Date().toISOString().slice(0, 16) };
+  pay.value = { method: isBranchPage.value ? '备用金付款' : '银行转账', transaction_no: '', remark: '', paid_at: currentLocalDateTime() };
 }
 function closePay() { if (!paying.value) payTargets.value = []; }
 async function submitPay() {

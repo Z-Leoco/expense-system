@@ -11,7 +11,7 @@
           </label>
         </div>
       </div>
-      <p class="muted mb">上传标准报销单后自动解析：A1 主题、C2 所属部门、E2 报销人、I2 报销时间；总额核对 G15 与单价合计，不一致时采用单价合计。</p>
+      <p class="muted mb">上传报销单时，请保持原表格格式不变，不要修改或删除任何格式。请仔细核对并填写报销内容（包括主题、所属部门、报销人、报销时间等），确认无误后再上传。</p>
       <div v-if="loaded" class="grid grid-4">
         <div class="stat"><div class="label">主题</div><div class="info-text">{{ appInfo.title }}</div></div>
         <div class="stat"><div class="label">所属部门</div><div class="num small">{{ appInfo.declared_department || '-' }}</div></div>
