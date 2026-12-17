@@ -75,15 +75,29 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 th { color: var(--text-2); font-weight: 500; font-size: 13px; background: #fafbfc; }
 tr:hover td { background: #f8fafc; }
 .table-wrap { overflow-x: auto; }
-/* 业务列表：固定铺满容器，长文本不撑列，操作列始终位于右侧可见区域。 */
+/* 业务列表：固定铺满容器。短字段列给足固定宽度、完整显示不省略；
+   长文本列（标题/收款单位/意见/流水号等）不固定宽度、吃剩余空间，超出省略并配悬浮全文提示；
+   操作列固定在右侧可见区域。 */
 .list-table { table-layout: fixed; width: 100%; }
 .list-table th, .list-table td { overflow: hidden; text-overflow: ellipsis; }
 .list-table .ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-table .col-title { width: 24%; }
-.list-table .col-payee { width: 18%; }
-.list-table .col-detail { width: 30%; }
-.list-table .col-time { width: 140px; }
-.list-table .col-action { width: 170px; }
+
+/* —— 短字段列：固定宽度、给足空间，完整显示（单号/金额/时间/状态等绝不省略） —— */
+.list-table .col-no     { width: 160px; }  /* 单号 PAY20261203-0004 */
+.list-table .col-amount { width: 124px; }  /* 金额 ¥209,000.00 */
+.list-table .col-time   { width: 156px; }  /* 日期时间 2026-12-15 15:30 */
+.list-table .col-date   { width: 116px; }  /* 纯日期 2026-12-15 */
+.list-table .col-status { width: 100px; }  /* 状态/环节/我的处理（标签） */
+.list-table .col-person { width: 92px; }   /* 申请人/经办人/操作人 */
+.list-table .col-dept   { width: 108px; }  /* 部门 */
+.list-table .col-type   { width: 68px; }   /* 类型 报销/付款 */
+.list-table .col-num    { width: 66px; }   /* 数量/发票数/人数 */
+.list-table .col-method { width: 100px; }  /* 付款方式 */
+.list-table .col-action { width: 170px; }  /* 操作 */
+
+/* —— 长文本列：不在此设定宽度，自动平分剩余空间，内容用 .ellipsis + title 悬浮提示 —— */
+/* .col-title 标题 / .col-payee 收款单位·销售方 / .col-detail 意见·详情·文件 / .col-serial 流水号 */
+
 .list-table th.col-action, .list-table td.col-action {
   position: sticky; right: 0; z-index: 3; background: var(--card);
   box-shadow: -10px 0 12px -14px rgba(15,23,42,.65);
@@ -154,7 +168,12 @@ textarea { resize: vertical; min-height: 80px; }
   .bottom-nav .ico { font-size: 20px; }
   .topbar { padding: 10px 14px; }
   .list-table th, .list-table td { padding: 8px 6px; font-size: 12px; }
-  .list-table .col-title, .list-table .col-payee, .list-table .col-detail { width: auto; }
+  /* 手机端字体更小，短列宽度相应收紧，仍保证完整显示 */
+  .list-table .col-no { width: 132px; }
+  .list-table .col-time { width: 128px; }
+  .list-table .col-amount { width: 104px; }
+  .list-table .col-status { width: 84px; }
+  .list-table .col-person { width: 76px; }
   .list-table .col-action { width: 116px; }
   .list-table .action-cell .btn { padding: 4px 6px; font-size: 12px; margin-right: 4px; }
   .list-table .mobile-hide { display: none; }

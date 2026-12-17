@@ -6,10 +6,10 @@
     </div>
     <div class="table-wrap">
       <table class="list-table">
-        <thead><tr><th>部门名称</th><th class="mobile-hide">负责人（审批转交上级）</th><th>人数</th><th class="col-action">操作</th></tr></thead>
+        <thead><tr><th class="col-title">部门名称</th><th class="col-person mobile-hide">负责人（审批转交上级）</th><th class="col-num">人数</th><th class="col-action">操作</th></tr></thead>
         <tbody>
           <tr v-for="d in list" :key="d.id">
-            <td><span class="ellipsis" :title="d.name">{{ d.name }}</span></td><td class="mobile-hide">{{ d.manager_name || '-' }}</td><td>{{ d.user_count }}</td>
+            <td class="col-title"><span class="ellipsis" :title="d.name">{{ d.name }}</span></td><td class="col-person mobile-hide" :title="d.manager_name || '-'">{{ d.manager_name || '-' }}</td><td class="col-num">{{ d.user_count }}</td>
             <td class="col-action action-cell">
               <button class="btn btn-sm" @click="openEdit(d)">编辑</button>
               <button class="btn btn-sm btn-danger" @click="remove(d)">删除</button>

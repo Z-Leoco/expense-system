@@ -31,18 +31,18 @@
           <th v-if="tab === 'approved' && isCashier && !isBranchPage" style="width:42px">
             <input type="checkbox" :checked="allSelected" @change="toggleAll" title="全选本页" />
           </th>
-          <th>单号</th><th class="mobile-hide">类型</th><th class="col-title">标题</th><th class="mobile-hide">申请人</th>
+          <th class="col-no">单号</th><th class="col-type mobile-hide">类型</th><th class="col-title">标题</th><th class="col-person mobile-hide">申请人</th>
           <th v-if="tab === 'archived'" class="col-time mobile-hide">申请时间</th>
-          <th>金额</th><th class="col-payee mobile-hide">收款单位</th><th class="mobile-hide">发票数</th><th class="col-action">操作</th>
+          <th class="col-amount">金额</th><th class="col-payee mobile-hide">收款单位</th><th class="col-num mobile-hide">发票数</th><th class="col-action">操作</th>
         </tr></thead>
         <tbody>
           <tr v-for="a in list" :key="a.id">
             <td v-if="tab === 'approved' && isCashier && !isBranchPage"><input type="checkbox" :value="a.id" v-model="selected" /></td>
-            <td><a href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.app_no }}</a></td>
-            <td class="mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
-            <td class="col-title"><span class="ellipsis" :title="a.title">{{ a.title }}</span></td><td class="mobile-hide">{{ a.applicant_name }}</td>
-            <td v-if="tab === 'archived'" class="col-time mobile-hide">{{ fmtTime(a.submitted_at) }}</td>
-            <td>{{ fmtMoney(a.amount) }}</td>
+            <td class="col-no"><a href="javascript:;" :title="a.app_no" @click="$router.push(`/apply/${a.id}`)">{{ a.app_no }}</a></td>
+            <td class="col-type mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
+            <td class="col-title"><span class="ellipsis" :title="a.title">{{ a.title }}</span></td><td class="col-person mobile-hide" :title="a.applicant_name">{{ a.applicant_name }}</td>
+            <td v-if="tab === 'archived'" class="col-time mobile-hide" :title="fmtTime(a.submitted_at)">{{ fmtTime(a.submitted_at) }}</td>
+            <td class="col-amount" :title="fmtMoney(a.amount)">{{ fmtMoney(a.amount) }}</td>
             <td class="col-payee mobile-hide"><span class="ellipsis" :title="a.payee_name || '-'">{{ a.payee_name || '-' }}</span></td><td class="mobile-hide">{{ a.invoice_count }}</td>
             <td class="col-action action-cell">
               <template v-if="tab === 'finance_review' && isCashier">

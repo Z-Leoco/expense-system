@@ -63,14 +63,14 @@
       </div>
       <div class="table-wrap">
         <table class="list-table">
-          <thead><tr><th class="col-detail">文件</th><th>类型</th><th>大小</th><th class="mobile-hide">状态</th><th class="col-time mobile-hide">修改时间</th></tr></thead>
+          <thead><tr><th class="col-detail">文件</th><th class="col-method">类型</th><th class="col-method">大小</th><th class="col-status mobile-hide">状态</th><th class="col-time mobile-hide">修改时间</th></tr></thead>
           <tbody>
             <tr v-for="f in status.archives" :key="f.name">
               <td class="col-detail"><span class="ellipsis" :title="f.name">{{ f.name }}</span></td>
-              <td>{{ f.type === 'db' ? '数据库' : '附件' }}</td>
-              <td>{{ fmtSize(f.size) }}</td>
-              <td class="mobile-hide"><span class="tag" :class="f.valid ? 'tag-green' : 'tag-red'">{{ f.valid ? '有效' : '空文件/异常' }}</span></td>
-              <td class="col-time mobile-hide">{{ fmtTime(f.mtime) }}</td>
+              <td class="col-method">{{ f.type === 'db' ? '数据库' : '附件' }}</td>
+              <td class="col-method" :title="fmtSize(f.size)">{{ fmtSize(f.size) }}</td>
+              <td class="col-status mobile-hide"><span class="tag" :class="f.valid ? 'tag-green' : 'tag-red'">{{ f.valid ? '有效' : '空文件/异常' }}</span></td>
+              <td class="col-time mobile-hide" :title="fmtTime(f.mtime)">{{ fmtTime(f.mtime) }}</td>
             </tr>
           </tbody>
         </table>
@@ -83,15 +83,15 @@
       <h3>备份历史（最近 60 条）</h3>
       <div class="table-wrap">
         <table class="list-table">
-          <thead><tr><th>类型</th><th class="col-detail">文件</th><th>大小</th><th class="mobile-hide">SHA256 校验</th><th class="mobile-hide">NAS 同步</th><th class="col-time mobile-hide">完成时间</th></tr></thead>
+          <thead><tr><th class="col-method">类型</th><th class="col-detail">文件</th><th class="col-method">大小</th><th class="col-status mobile-hide">SHA256 校验</th><th class="col-status mobile-hide">NAS 同步</th><th class="col-time mobile-hide">完成时间</th></tr></thead>
           <tbody>
             <tr v-for="h in status.history" :key="h.file">
-              <td>{{ h.type === 'db' ? '数据库' : '附件' }}</td>
+              <td class="col-method">{{ h.type === 'db' ? '数据库' : '附件' }}</td>
               <td class="col-detail"><span class="ellipsis" :title="h.file">{{ h.file }}</span></td>
-              <td>{{ fmtSize(h.size) }}</td>
-              <td class="mobile-hide"><span class="tag" :class="h.verified ? 'tag-green' : 'tag-red'">{{ h.verified ? '通过' : '失败' }}</span></td>
-              <td class="mobile-hide">{{ h.nas_synced ? '已同步' : '-' }}</td>
-              <td class="col-time mobile-hide">{{ h.finished_at }}</td>
+              <td class="col-method" :title="fmtSize(h.size)">{{ fmtSize(h.size) }}</td>
+              <td class="col-status mobile-hide"><span class="tag" :class="h.verified ? 'tag-green' : 'tag-red'">{{ h.verified ? '通过' : '失败' }}</span></td>
+              <td class="col-status mobile-hide">{{ h.nas_synced ? '已同步' : '-' }}</td>
+              <td class="col-time mobile-hide" :title="h.finished_at">{{ h.finished_at }}</td>
             </tr>
           </tbody>
         </table>

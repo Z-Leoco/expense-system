@@ -6,14 +6,14 @@
     </div>
     <div class="table-wrap">
       <table class="list-table">
-        <thead><tr><th>用户名</th><th>姓名</th><th class="mobile-hide">部门</th><th class="col-detail mobile-hide">角色</th><th class="mobile-hide">状态</th><th class="col-action">操作</th></tr></thead>
+        <thead><tr><th class="col-person">用户名</th><th class="col-person">姓名</th><th class="col-dept mobile-hide">部门</th><th class="col-detail mobile-hide">角色</th><th class="col-status mobile-hide">状态</th><th class="col-action">操作</th></tr></thead>
         <tbody>
           <tr v-for="u in list" :key="u.id">
-            <td><span class="ellipsis" :title="u.username">{{ u.username }}</span></td><td><span class="ellipsis" :title="u.name">{{ u.name }}</span></td><td class="mobile-hide">{{ u.department_name || '-' }}</td>
+            <td class="col-person"><span class="ellipsis" :title="u.username">{{ u.username }}</span></td><td class="col-person"><span class="ellipsis" :title="u.name">{{ u.name }}</span></td><td class="col-dept mobile-hide" :title="u.department_name || '-'">{{ u.department_name || '-' }}</td>
             <td class="col-detail mobile-hide">
               <span v-for="r in u.roles" :key="r" class="tag tag-blue" style="margin-right:4px">{{ ROLE_LABEL[r] }}</span>
             </td>
-            <td class="mobile-hide"><span class="tag" :class="u.status ? 'tag-green' : 'tag-red'">{{ u.status ? '启用' : '停用' }}</span></td>
+            <td class="col-status mobile-hide"><span class="tag" :class="u.status ? 'tag-green' : 'tag-red'">{{ u.status ? '启用' : '停用' }}</span></td>
             <td class="col-action action-cell">
               <button class="btn btn-sm" @click="openEdit(u)">编辑</button>
               <button class="btn btn-sm btn-danger" @click="remove(u)">删除</button>

@@ -14,13 +14,13 @@
     </div>
     <div class="table-wrap">
       <table class="list-table">
-        <thead><tr><th>单号</th><th class="col-title">标题</th><th class="mobile-hide">申请人</th><th class="col-payee mobile-hide">收款单位</th><th>付款金额</th><th class="mobile-hide">方式</th><th class="mobile-hide">流水号</th><th class="col-time mobile-hide">付款时间</th><th class="mobile-hide">经办人</th></tr></thead>
+        <thead><tr><th class="col-no">单号</th><th class="col-title">标题</th><th class="col-person mobile-hide">申请人</th><th class="col-payee mobile-hide">收款单位</th><th class="col-amount">付款金额</th><th class="col-method mobile-hide">方式</th><th class="col-serial mobile-hide">流水号</th><th class="col-time mobile-hide">付款时间</th><th class="col-person mobile-hide">经办人</th></tr></thead>
         <tbody>
           <tr v-for="p in list" :key="p.id">
-            <td><a href="javascript:;" @click="$router.push(`/apply/${p.application_id}`)">{{ p.app_no }}</a></td>
-            <td class="col-title"><span class="ellipsis" :title="p.title">{{ p.title }}</span></td><td class="mobile-hide">{{ p.applicant_name }}</td><td class="col-payee mobile-hide"><span class="ellipsis" :title="p.payee_name || '-'">{{ p.payee_name || '-' }}</span></td>
-            <td>{{ fmtMoney(p.amount) }}</td><td class="mobile-hide">{{ p.method }}</td><td class="mobile-hide">{{ p.transaction_no || '-' }}</td>
-            <td class="col-time mobile-hide">{{ fmtTime(p.paid_at) }}</td><td class="mobile-hide">{{ p.operator_name }}</td>
+            <td class="col-no"><a href="javascript:;" :title="p.app_no" @click="$router.push(`/apply/${p.application_id}`)">{{ p.app_no }}</a></td>
+            <td class="col-title"><span class="ellipsis" :title="p.title">{{ p.title }}</span></td><td class="col-person mobile-hide" :title="p.applicant_name">{{ p.applicant_name }}</td><td class="col-payee mobile-hide"><span class="ellipsis" :title="p.payee_name || '-'">{{ p.payee_name || '-' }}</span></td>
+            <td class="col-amount" :title="fmtMoney(p.amount)">{{ fmtMoney(p.amount) }}</td><td class="col-method mobile-hide" :title="p.method">{{ p.method }}</td><td class="col-serial mobile-hide"><span class="ellipsis" :title="p.transaction_no || '-'">{{ p.transaction_no || '-' }}</span></td>
+            <td class="col-time mobile-hide" :title="fmtTime(p.paid_at)">{{ fmtTime(p.paid_at) }}</td><td class="col-person mobile-hide" :title="p.operator_name">{{ p.operator_name }}</td>
           </tr>
         </tbody>
       </table>

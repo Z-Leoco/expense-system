@@ -17,17 +17,17 @@
 
       <div class="table-wrap" v-if="tab === 'pending'">
         <table class="list-table">
-          <thead><tr><th>单号</th><th class="mobile-hide">类型</th><th class="col-title">标题</th><th class="mobile-hide">申请人</th><th class="mobile-hide">部门</th><th>金额</th><th class="mobile-hide">当前环节</th><th class="col-time mobile-hide">提交时间</th><th class="col-action">操作</th></tr></thead>
+          <thead><tr><th class="col-no">单号</th><th class="col-type mobile-hide">类型</th><th class="col-title">标题</th><th class="col-person mobile-hide">申请人</th><th class="col-dept mobile-hide">部门</th><th class="col-amount">金额</th><th class="col-status mobile-hide">当前环节</th><th class="col-time mobile-hide">提交时间</th><th class="col-action">操作</th></tr></thead>
           <tbody>
             <tr v-for="a in list" :key="a.step_id">
-              <td>{{ a.app_no }}</td>
-              <td class="mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
+              <td class="col-no" :title="a.app_no">{{ a.app_no }}</td>
+              <td class="col-type mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
               <td class="col-title"><a class="ellipsis" :title="a.title" href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.title }}</a></td>
-              <td class="mobile-hide">{{ a.applicant_name }}</td>
-              <td class="mobile-hide">{{ a.department_name || '-' }}</td>
-              <td>{{ fmtMoney(a.amount) }}</td>
-              <td class="mobile-hide">{{ a.step_name }}</td>
-              <td class="col-time mobile-hide">{{ fmtTime(a.submitted_at) }}</td>
+              <td class="col-person mobile-hide" :title="a.applicant_name">{{ a.applicant_name }}</td>
+              <td class="col-dept mobile-hide" :title="a.department_name || '-'">{{ a.department_name || '-' }}</td>
+              <td class="col-amount" :title="fmtMoney(a.amount)">{{ fmtMoney(a.amount) }}</td>
+              <td class="col-status mobile-hide" :title="a.step_name">{{ a.step_name }}</td>
+              <td class="col-time mobile-hide" :title="fmtTime(a.submitted_at)">{{ fmtTime(a.submitted_at) }}</td>
               <td class="col-action action-cell">
                 <button class="btn btn-sm btn-primary" @click="act(a, 'approve')">通过</button>
                 <button class="btn btn-sm btn-danger" @click="act(a, 'reject')">驳回</button>
@@ -40,15 +40,15 @@
 
       <div class="table-wrap" v-else>
         <table class="list-table">
-          <thead><tr><th>单号</th><th class="col-title">标题</th><th class="mobile-hide">申请人</th><th class="mobile-hide">环节</th><th>我的处理</th><th class="col-detail mobile-hide">意见</th><th class="col-time mobile-hide">处理时间</th><th>当前状态</th></tr></thead>
+          <thead><tr><th class="col-no">单号</th><th class="col-title">标题</th><th class="col-person mobile-hide">申请人</th><th class="col-status mobile-hide">环节</th><th class="col-status">我的处理</th><th class="col-detail mobile-hide">意见</th><th class="col-time mobile-hide">处理时间</th><th class="col-status">当前状态</th></tr></thead>
           <tbody>
             <tr v-for="a in list" :key="a.step_id">
-              <td><a href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.app_no }}</a></td>
-              <td class="col-title"><span class="ellipsis" :title="a.title">{{ a.title }}</span></td><td class="mobile-hide">{{ a.applicant_name }}</td><td class="mobile-hide">{{ a.step_name }}</td>
-              <td><span class="tag" :class="a.step_status === 'approved' ? 'tag-green' : 'tag-red'">{{ a.step_status === 'approved' ? '已通过' : '已驳回' }}</span></td>
+              <td class="col-no"><a href="javascript:;" :title="a.app_no" @click="$router.push(`/apply/${a.id}`)">{{ a.app_no }}</a></td>
+              <td class="col-title"><span class="ellipsis" :title="a.title">{{ a.title }}</span></td><td class="col-person mobile-hide" :title="a.applicant_name">{{ a.applicant_name }}</td><td class="col-status mobile-hide" :title="a.step_name">{{ a.step_name }}</td>
+              <td class="col-status"><span class="tag" :class="a.step_status === 'approved' ? 'tag-green' : 'tag-red'">{{ a.step_status === 'approved' ? '已通过' : '已驳回' }}</span></td>
               <td class="col-detail mobile-hide"><span class="ellipsis" :title="a.comment || '-'">{{ a.comment || '-' }}</span></td>
-              <td class="col-time mobile-hide">{{ fmtTime(a.acted_at) }}</td>
-              <td><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
+              <td class="col-time mobile-hide" :title="fmtTime(a.acted_at)">{{ fmtTime(a.acted_at) }}</td>
+              <td class="col-status" :title="STATUS[a.status]?.label"><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
             </tr>
           </tbody>
         </table>

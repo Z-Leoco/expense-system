@@ -9,15 +9,15 @@
     </div>
     <div class="table-wrap">
       <table class="list-table">
-        <thead><tr><th class="col-time">时间</th><th class="mobile-hide">操作人</th><th>动作</th><th class="mobile-hide">对象</th><th class="col-detail">详情</th><th class="mobile-hide">IP</th></tr></thead>
+        <thead><tr><th class="col-time">时间</th><th class="col-person mobile-hide">操作人</th><th class="col-method">动作</th><th class="col-no mobile-hide">对象</th><th class="col-detail">详情</th><th class="col-date mobile-hide">IP</th></tr></thead>
         <tbody>
           <tr v-for="l in list" :key="l.id">
-            <td class="col-time">{{ fmtTime(l.created_at) }}</td>
-            <td class="mobile-hide">{{ l.user_name || '-' }}</td>
-            <td><span class="tag tag-blue">{{ l.action }}</span></td>
-            <td class="mobile-hide">{{ l.entity_type }} #{{ l.entity_id }}</td>
+            <td class="col-time" :title="fmtTime(l.created_at)">{{ fmtTime(l.created_at) }}</td>
+            <td class="col-person mobile-hide" :title="l.user_name || '-'">{{ l.user_name || '-' }}</td>
+            <td class="col-method"><span class="tag tag-blue">{{ l.action }}</span></td>
+            <td class="col-no mobile-hide" :title="l.entity_type + ' #' + l.entity_id">{{ l.entity_type }} #{{ l.entity_id }}</td>
             <td class="col-detail"><span class="ellipsis" :title="l.detail">{{ l.detail }}</span></td>
-            <td class="mobile-hide">{{ l.ip }}</td>
+            <td class="col-date mobile-hide" :title="l.ip">{{ l.ip }}</td>
           </tr>
         </tbody>
       </table>

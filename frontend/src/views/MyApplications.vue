@@ -14,19 +14,19 @@
     </div>
     <div class="table-wrap">
       <table class="list-table">
-        <thead><tr><th>单号</th><th class="mobile-hide">类型</th><th class="col-title">标题</th><th>金额</th><th class="mobile-hide">发票</th><th class="mobile-hide">状态</th><th class="col-time mobile-hide">提交时间</th><th class="col-action">操作</th></tr></thead>
+        <thead><tr><th class="col-no">单号</th><th class="col-type mobile-hide">类型</th><th class="col-title">标题</th><th class="col-amount">金额</th><th class="col-status mobile-hide">发票</th><th class="col-status mobile-hide">状态</th><th class="col-time mobile-hide">提交时间</th><th class="col-action">操作</th></tr></thead>
         <tbody>
           <tr v-for="a in list" :key="a.id">
-            <td>{{ a.app_no }}</td>
-            <td class="mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
+            <td class="col-no" :title="a.app_no">{{ a.app_no }}</td>
+            <td class="col-type mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
             <td class="col-title"><a class="ellipsis" :title="a.title" href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.title }}</a></td>
-            <td>{{ fmtMoney(a.amount) }}</td>
-            <td class="mobile-hide">
+            <td class="col-amount" :title="fmtMoney(a.amount)">{{ fmtMoney(a.amount) }}</td>
+            <td class="col-status mobile-hide">
               {{ a.invoice_count }}
               <span v-if="a.dup_count" class="tag tag-red">重复{{ a.dup_count }}</span>
             </td>
-            <td class="mobile-hide"><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
-            <td class="col-time mobile-hide">{{ fmtTime(a.submitted_at) }}</td>
+            <td class="col-status mobile-hide" :title="STATUS[a.status]?.label"><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
+            <td class="col-time mobile-hide" :title="fmtTime(a.submitted_at)">{{ fmtTime(a.submitted_at) }}</td>
             <td class="col-action action-cell">
               <button v-if="['draft','rejected'].includes(a.status)" class="btn btn-sm"
                       @click="$router.push(a.type === 'expense' ? `/expense/${a.id}/edit` : `/apply/${a.id}/edit`)">编辑</button>
