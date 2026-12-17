@@ -266,16 +266,30 @@ router.get('/payments', async (req, res) => {
   const scope = scopeCondition(req, true);
   const pageSize = [20, 50, 100].includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 20;
   const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-  const total = Number((await query(
-    `SELECT COUNT(*) c FROM payments p JOIN applications a ON a.id=p.application_id WHERE ${scope.sql}`,
-    scope.params
-  ))[0].c || 0);
+  const conditions = [scope.sql];
+  const params = [...scope.params];
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  if (dateRe.test(String(req.query.dateFrom || ''))) {
+    conditions.push('a.submitted_at >= ?'); params.push(`${req.query.dateFrom} 00:00:00`);
+  }
+  if (dateRe.test(String(req.query.dateTo || ''))) {
+    conditions.push('a.submitted_at <= ?'); params.push(`${req.query.dateTo} 23:59:59`);
+  }
+  const title = String(req.query.title || '').trim();
+  if (title) { conditions.push('a.title LIKE ?'); params.push(`%${title}%`); }
+  const applicant = String(req.query.applicant || '').trim();
+  if (applicant) {
+    conditions.push('(u.username LIKE ? OR u.name LIKE ?)'); params.push(`%${applicant}%`, `%${applicant}%`);
+  }
+  const whereSql = conditions.join(' AND ');
+  const fromSql = `FROM payments p JOIN applications a ON a.id=p.application_id
+     JOIN users u ON u.id=a.applicant_id`;
+  const total = Number((await query(`SELECT COUNT(*) c ${fromSql} WHERE ${whereSql}`, params))[0].c || 0);
   const list = await query(
     `SELECT p.*, a.app_no, a.title, a.payee_name, u.name AS applicant_name, o.name AS operator_name
-     FROM payments p JOIN applications a ON a.id=p.application_id
-     JOIN users u ON u.id=a.applicant_id LEFT JOIN users o ON o.id=p.operator_id
-     WHERE ${scope.sql} ORDER BY p.id DESC LIMIT ? OFFSET ?`,
-    [...scope.params, pageSize, (page - 1) * pageSize]);
+     ${fromSql} LEFT JOIN users o ON o.id=p.operator_id
+     WHERE ${whereSql} ORDER BY p.id DESC LIMIT ? OFFSET ?`,
+    [...params, pageSize, (page - 1) * pageSize]);
   res.json({ list, total, page, pageSize });
 });
 

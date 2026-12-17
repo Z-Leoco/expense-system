@@ -9,7 +9,7 @@ const router = express.Router();
 // admin 不因管理员身份隐式获得审批权，保持原有岗位隔离。
 router.use(authRequired, requireBusinessRole('approver', 'cashier'));
 
-// 待我审批：指定给我的步骤 + 我具备的角色的角色级步骤，且申请人不是本人
+// 待我审批：指定给我的步骤 + 我具备的角色的角色级步骤，包含本人手动处理
 router.get('/pending', async (req, res) => {
   const roles = req.user.roles.filter(r => ['approver', 'cashier', 'finance', 'admin'].includes(r));
   const list = await query(
@@ -21,10 +21,9 @@ router.get('/pending', async (req, res) => {
      JOIN users u ON u.id = a.applicant_id
      LEFT JOIN departments d ON d.id = a.department_id
      WHERE s.status = 'pending'
-       AND a.applicant_id <> ?
        AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))
      ORDER BY a.submitted_at ASC LIMIT 200`,
-    [req.user.id, req.user.id, roles.length ? roles : ['']]
+    [req.user.id, roles.length ? roles : ['']]
   );
   res.json({ list });
 });
@@ -36,9 +35,9 @@ router.get('/count', async (req, res) => {
     `SELECT COUNT(*) c
      FROM approval_steps s
      JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order AND a.status = 'approving'
-     WHERE s.status = 'pending' AND a.applicant_id <> ?
+     WHERE s.status = 'pending'
        AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))`,
-    [req.user.id, req.user.id, roles.length ? roles : ['']]
+    [req.user.id, roles.length ? roles : ['']]
   );
   res.json({ count: Number(rows[0].c || 0) });
 });

@@ -62,15 +62,15 @@
         <button class="btn btn-sm" :disabled="busy" @click="load">刷新</button>
       </div>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>文件</th><th>类型</th><th>大小</th><th>状态</th><th>修改时间</th></tr></thead>
+        <table class="list-table">
+          <thead><tr><th class="col-detail">文件</th><th>类型</th><th>大小</th><th class="mobile-hide">状态</th><th class="col-time mobile-hide">修改时间</th></tr></thead>
           <tbody>
             <tr v-for="f in status.archives" :key="f.name">
-              <td>{{ f.name }}</td>
+              <td class="col-detail"><span class="ellipsis" :title="f.name">{{ f.name }}</span></td>
               <td>{{ f.type === 'db' ? '数据库' : '附件' }}</td>
               <td>{{ fmtSize(f.size) }}</td>
-              <td><span class="tag" :class="f.valid ? 'tag-green' : 'tag-red'">{{ f.valid ? '有效' : '空文件/异常' }}</span></td>
-              <td>{{ fmtTime(f.mtime) }}</td>
+              <td class="mobile-hide"><span class="tag" :class="f.valid ? 'tag-green' : 'tag-red'">{{ f.valid ? '有效' : '空文件/异常' }}</span></td>
+              <td class="col-time mobile-hide">{{ fmtTime(f.mtime) }}</td>
             </tr>
           </tbody>
         </table>
@@ -82,16 +82,16 @@
     <div class="card">
       <h3>备份历史（最近 60 条）</h3>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>类型</th><th>文件</th><th>大小</th><th>SHA256 校验</th><th>NAS 同步</th><th>完成时间</th></tr></thead>
+        <table class="list-table">
+          <thead><tr><th>类型</th><th class="col-detail">文件</th><th>大小</th><th class="mobile-hide">SHA256 校验</th><th class="mobile-hide">NAS 同步</th><th class="col-time mobile-hide">完成时间</th></tr></thead>
           <tbody>
             <tr v-for="h in status.history" :key="h.file">
               <td>{{ h.type === 'db' ? '数据库' : '附件' }}</td>
-              <td>{{ h.file }}</td>
+              <td class="col-detail"><span class="ellipsis" :title="h.file">{{ h.file }}</span></td>
               <td>{{ fmtSize(h.size) }}</td>
-              <td><span class="tag" :class="h.verified ? 'tag-green' : 'tag-red'">{{ h.verified ? '通过' : '失败' }}</span></td>
-              <td>{{ h.nas_synced ? '已同步' : '-' }}</td>
-              <td>{{ h.finished_at }}</td>
+              <td class="mobile-hide"><span class="tag" :class="h.verified ? 'tag-green' : 'tag-red'">{{ h.verified ? '通过' : '失败' }}</span></td>
+              <td class="mobile-hide">{{ h.nas_synced ? '已同步' : '-' }}</td>
+              <td class="col-time mobile-hide">{{ h.finished_at }}</td>
             </tr>
           </tbody>
         </table>

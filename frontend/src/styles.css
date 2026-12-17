@@ -75,6 +75,24 @@ th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--bo
 th { color: var(--text-2); font-weight: 500; font-size: 13px; background: #fafbfc; }
 tr:hover td { background: #f8fafc; }
 .table-wrap { overflow-x: auto; }
+/* 业务列表：固定铺满容器，长文本不撑列，操作列始终位于右侧可见区域。 */
+.list-table { table-layout: fixed; width: 100%; }
+.list-table th, .list-table td { overflow: hidden; text-overflow: ellipsis; }
+.list-table .ellipsis { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-table .col-title { width: 24%; }
+.list-table .col-payee { width: 18%; }
+.list-table .col-detail { width: 30%; }
+.list-table .col-time { width: 140px; }
+.list-table .col-action { width: 170px; }
+.list-table th.col-action, .list-table td.col-action {
+  position: sticky; right: 0; z-index: 3; background: var(--card);
+  box-shadow: -10px 0 12px -14px rgba(15,23,42,.65);
+}
+.list-table th.col-action { z-index: 4; background: #fafbfc; }
+.list-table tr:hover td.col-action { background: #f8fafc; }
+.list-table .action-cell { white-space: nowrap; }
+.list-table .action-cell .btn { margin-right: 6px; }
+.list-table .action-cell .btn:last-child { margin-right: 0; }
 
 .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; }
 .tag-gray { background: #f3f4f6; color: #4b5563; }
@@ -135,6 +153,11 @@ textarea { resize: vertical; min-height: 80px; }
   .bottom-nav a.active { color: var(--primary); }
   .bottom-nav .ico { font-size: 20px; }
   .topbar { padding: 10px 14px; }
+  .list-table th, .list-table td { padding: 8px 6px; font-size: 12px; }
+  .list-table .col-title, .list-table .col-payee, .list-table .col-detail { width: auto; }
+  .list-table .col-action { width: 116px; }
+  .list-table .action-cell .btn { padding: 4px 6px; font-size: 12px; margin-right: 4px; }
+  .list-table .mobile-hide { display: none; }
 }
 
 /* ===== 打印（费用报销单 A4 横向） ===== */

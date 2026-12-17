@@ -3,11 +3,11 @@ const { query } = require('../db');
 /**
  * 审批流引擎
  * 核心规则：
- * 1. 严禁审批本人提交的申请 —— 生成步骤时若解析出的审批人就是申请人，
- *    有明确有效替代人则转交；否则该级标记 skipped 并进入下一级，最后一级跳过后进入出纳审核，
- *    不生成 approver_id/role_required 均为 null 的待办。
- * 2. 审批动作时再次校验当前操作人 != 申请人（兜底防御，含角色级审批）。
- * 3. 驳回必须填写原因，整单置为 rejected。
+ * 1. 当前节点明确分配给申请人本人，或申请人具备节点所需角色时，保留 pending 待办，
+ *    由申请人手动审批、出纳审核、付款或归档，不自动跳过，也不禁止自审。
+ * 2. 只有未配置有效处理人、指定账号停用或不存在时才自动跳过；历史 skipped 步骤不回退。
+ * 3. 权限仍按步骤快照校验：非指定人员、未持有所需角色的用户不能处理。
+ * 4. 驳回必须填写原因，整单置为 rejected。
  */
 
 function statusForNode(nodeType) {
@@ -22,11 +22,9 @@ function isPending(step) {
   return (step.status || 'pending') === 'pending';
 }
 
-// 可处理步骤必须有待办状态，且明确指定了非本人的有效审批人或角色。
-function isActionableStep(step, applicantId) {
-  if (!isPending(step)) return false;
-  if (!step.approver_id && !step.role_required) return false;
-  return !step.approver_id || !sameId(step.approver_id, applicantId);
+// 可处理步骤必须有待办状态和有效处理人/角色；本人节点同样保留，必须手动处理。
+function isActionableStep(step) {
+  return isPending(step) && !!(step.approver_id || step.role_required);
 }
 
 function nextPendingStep(steps, applicantId, afterOrder = null) {
@@ -36,23 +34,18 @@ function nextPendingStep(steps, applicantId, afterOrder = null) {
     .sort((a, b) => Number(a.step_order) - Number(b.step_order))[0] || null;
 }
 
-// 入库前的最后规范化：特别覆盖旧版本产生的“原审批人是本人，实际审批人却为 null”的 pending。
-function normalizeSteps(steps, applicantId) {
+// 入库前规范化：仅无有效处理人/角色的节点自动跳过，本人节点保留为待办。
+function normalizeSteps(steps) {
   return steps.map(step => {
     if (!isPending(step)) return step;
-    const self = !!step.approver_id && sameId(step.approver_id, applicantId);
-    const originalSelf = sameId(step.original_approver_id, applicantId);
     const unassigned = !step.approver_id && !step.role_required;
-    if (!self && !unassigned) return step;
+    if (!unassigned) return step;
     return {
       ...step,
       approver_id: null,
-      original_approver_id: step.original_approver_id || (self ? step.approver_id : null),
       role_required: null,
       status: 'skipped',
-      comment: self || originalSelf
-        ? '审批人及可用替代审批人均为申请人本人或无法确定，本级自审跳过'
-        : '审批人未配置、已停用或不存在，本级自动跳过'
+      comment: '审批人未配置、已停用或不存在，本级自动跳过'
     };
   });
 }
@@ -127,7 +120,7 @@ async function resolveLevelApprover(level, applicant) {
   return { approverId: null, roleRequired: null };
 }
 
-// 为本人或无法解析的指定审批人寻找替代者；替代人也必须是启用的其他账号。
+// 为无法解析或已停用的指定审批人寻找替代者；明确指定本人时保留本人待办，不调用替代逻辑。
 async function resolveSubstitute(level, flow, applicant) {
   const substituteId = await activeUserId(level.substitute_user_id);
   if (substituteId && !sameId(substituteId, applicant.id)) {
@@ -161,28 +154,24 @@ async function buildSteps(appId, applicant, flow) {
   const steps = [];
   for (const level of levels) {
     let { approverId, roleRequired } = await resolveLevelApprover(level, applicant);
-    const selfApproval = sameId(approverId, applicant.id);
-    const originalApproverId = selfApproval ? approverId : null;
 
-    // 指定人员/部门负责人为本人或无法解析时，先尝试有效替代人。
-    if (level.approver_type !== 'role' && (!approverId || selfApproval)) {
+    // 指定人员无法解析或账号失效时尝试替代人；明确为本人时不再转交，保留本人手动处理。
+    if (level.approver_type !== 'role' && !approverId) {
       const sub = await resolveSubstitute(level, flow, applicant);
       if (sub) approverId = sub.approverId;
     }
 
-    // 最终防线：本人、未指定人员/角色、账号失效均不能形成 pending 待办。
-    if ((approverId && sameId(approverId, applicant.id)) || (!approverId && !roleRequired)) {
+    // 只有无有效处理人/角色才自动跳过；本人指定与本人角色均形成正常 pending。
+    if (!approverId && !roleRequired) {
       steps.push({
         step_order: level.level_order,
         node_type: level.node_type || 'approval',
         step_name: level.name || `第 ${level.level_order} 级`,
         approver_id: null,
-        original_approver_id: originalApproverId,
+        original_approver_id: null,
         role_required: null,
         status: 'skipped',
-        comment: selfApproval
-          ? '审批人及可用替代审批人均为申请人本人或无法确定，本级自审跳过'
-          : '审批人未配置、已停用或不存在，本级自动跳过'
+        comment: '审批人未配置、已停用或不存在，本级自动跳过'
       });
       continue;
     }
@@ -191,7 +180,7 @@ async function buildSteps(appId, applicant, flow) {
       node_type: level.node_type || 'approval',
       step_name: level.name || `第 ${level.level_order} 级`,
       approver_id: approverId,
-      original_approver_id: originalApproverId,
+      original_approver_id: null,
       role_required: roleRequired,
       status: 'pending',
       comment: ''
@@ -204,12 +193,9 @@ function currentStep(steps, currentOrder, applicantId) {
   return steps.find(s => sameId(s.step_order, currentOrder) && isActionableStep(s, applicantId)) || null;
 }
 
-// 判断用户能否处理该步骤（含自审和空审批人的兜底校验）
+// 判断用户能否处理该步骤：允许本人处理自己的有效节点，但不放宽指定人/角色权限。
 function canAct(step, application, user) {
   if (!step) return { ok: false, error: '当前没有待审批步骤' };
-  if (sameId(user.id, application.applicant_id)) {
-    return { ok: false, error: '不能审批本人提交的申请' };
-  }
   if (step.approver_id) {
     // 指定审批人不可被 admin 隐式代办，避免越权跳过岗位控制
     if (!sameId(step.approver_id, user.id)) {
@@ -285,16 +271,13 @@ async function repairApplicationSteps(app) {
 
   for (const step of steps) {
     if (!isPending(step)) continue;
-    const self = !!step.approver_id && sameId(step.approver_id, app.applicant_id);
-    const originalSelf = sameId(step.original_approver_id, app.applicant_id);
     const unassigned = !step.approver_id && !step.role_required;
     const inactive = !!step.approver_id && !step.active_approver_id;
-    if (!self && !unassigned && !inactive) continue;
+    if (!unassigned && !inactive) continue;
 
-    const originalApproverId = step.original_approver_id || (self ? step.approver_id : null);
-    const comment = self || originalSelf
-      ? '审批人及可用替代审批人均为申请人本人或无法确定，本级自审跳过'
-      : '审批人未配置、已停用或不存在，本级自动跳过';
+    // 本人 pending 不再跳过；此处仅修复空节点和失效账号，历史 skipped 保持原样。
+    const originalApproverId = step.original_approver_id || null;
+    const comment = '审批人未配置、已停用或不存在，本级自动跳过';
     await query(
       `UPDATE approval_steps
        SET status='skipped', approver_id=NULL, original_approver_id=?, role_required=NULL,

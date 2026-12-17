@@ -66,22 +66,22 @@
     <div class="card" v-if="app.type === 'expense' && items.length">
       <h3>报销明细（{{ items.length }} 行）</h3>
       <div class="table-wrap">
-        <table>
+        <table class="list-table">
           <thead><tr><th>序号</th><th>业务发生时间</th><th>事由</th><th>数量</th><th>单位</th><th>单价</th><th>金额</th><th>有发票金额</th><th>无发票金额</th><th>备注</th><th>发票</th><th>凭证</th></tr></thead>
           <tbody>
             <tr v-for="it in items" :key="it.id">
               <td>{{ it.seq }}</td>
               <td>{{ it.biz_date ? String(it.biz_date).slice(0,10) : '-' }}</td>
-              <td style="white-space:normal;min-width:140px">{{ it.reason }}</td>
+              <td><span class="ellipsis" :title="it.reason">{{ it.reason }}</span></td>
               <td>{{ it.qty ?? '-' }}</td>
               <td>{{ it.unit || '-' }}</td>
               <td>{{ fmtMoney(it.price) }}</td>
               <td>{{ fmtMoney(it.amount) }}</td>
               <td>{{ fmtMoney(it.invoiced_amount) }}</td>
               <td>{{ fmtMoney(it.uninvoiced_amount) }}</td>
-              <td>{{ it.remark || '-' }}</td>
-              <td><div v-for="f in it.invoice_files || []" :key="f.id"><a href="#" @click.prevent="openInvoice(f.id)">📄 {{ f.original_name }}</a></div></td>
-              <td><div v-for="f in it.voucher_files || []" :key="f.id"><a href="#" @click.prevent="openAttachment(f)">📎 {{ f.original_name }}</a></div></td>
+              <td><span class="ellipsis" :title="it.remark || '-'">{{ it.remark || '-' }}</span></td>
+              <td><div v-for="f in it.invoice_files || []" :key="f.id"><a class="ellipsis" :title="f.original_name" href="#" @click.prevent="openInvoice(f.id)">📄 {{ f.original_name }}</a></div></td>
+              <td><div v-for="f in it.voucher_files || []" :key="f.id"><a class="ellipsis" :title="f.original_name" href="#" @click.prevent="openAttachment(f)">📎 {{ f.original_name }}</a></div></td>
             </tr>
           </tbody>
         </table>
@@ -92,8 +92,8 @@
     <div class="card" v-if="invoices.length">
       <h3>发票附件（{{ invoices.length }}）</h3>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>发票号码</th><th>开票日期</th><th>销售方</th><th>价税合计</th><th>打印次数</th><th>追加理由</th><th>文件</th><th v-if="canAppend"></th></tr></thead>
+        <table class="list-table">
+          <thead><tr><th>发票号码</th><th>开票日期</th><th class="col-payee">销售方</th><th>价税合计</th><th>打印次数</th><th>追加理由</th><th class="col-title">文件</th><th v-if="canAppend"></th></tr></thead>
           <tbody>
             <tr v-for="inv in invoices" :key="inv.id">
               <td>
@@ -102,11 +102,11 @@
                 <span v-if="inv.added_after_submit" class="tag tag-orange">补充</span>
               </td>
               <td>{{ inv.invoice_date ? String(inv.invoice_date).slice(0,10) : '-' }}</td>
-              <td>{{ inv.seller || '-' }}</td>
+              <td class="col-payee"><span class="ellipsis" :title="inv.seller || '-'">{{ inv.seller || '-' }}</span></td>
               <td>{{ fmtMoney(inv.amount) }}</td>
               <td>{{ inv.print_count }}</td>
-              <td style="white-space:normal;min-width:130px">{{ inv.append_reason || '-' }}</td>
-              <td><a href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
+              <td><span class="ellipsis" :title="inv.append_reason || '-'">{{ inv.append_reason || '-' }}</span></td>
+              <td class="col-title"><a class="ellipsis" :title="inv.original_name" href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
               <td v-if="canAppend">
                 <button v-if="app.applicant_id === store.user.id && ['draft','rejected'].includes(app.status)"
                         class="btn btn-sm btn-danger" @click="removeInvoice(inv)">删除</button>
@@ -122,14 +122,14 @@
     <div class="card" v-if="app.type === 'payment' && otherAttachments.length">
       <h3>其他附件（{{ otherAttachments.length }}）</h3>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>文件名</th><th>大小</th><th>上传时间</th><th>操作</th></tr></thead>
+        <table class="list-table">
+          <thead><tr><th class="col-title">文件名</th><th>大小</th><th class="col-time">上传时间</th><th class="col-action">操作</th></tr></thead>
           <tbody>
             <tr v-for="att in otherAttachments" :key="att.id">
-              <td style="white-space:normal">{{ att.original_name }}</td>
+              <td class="col-title"><span class="ellipsis" :title="att.original_name">{{ att.original_name }}</span></td>
               <td>{{ fmtSize(att.file_size) }}</td>
-              <td>{{ fmtTime(att.created_at) }}</td>
-              <td><a href="#" @click.prevent="openAttachment(att, true)">查看/下载</a></td>
+              <td class="col-time">{{ fmtTime(att.created_at) }}</td>
+              <td class="col-action action-cell"><a href="#" @click.prevent="openAttachment(att, true)">查看/下载</a></td>
             </tr>
           </tbody>
         </table>
@@ -140,14 +140,14 @@
     <div class="card" v-if="supplements.length">
       <h3>追加发票申请（待财务复核）</h3>
       <div class="table-wrap">
-        <table>
+        <table class="list-table">
           <thead><tr><th>发票号码</th><th>金额</th><th>文件</th><th>追加理由</th><th>申请时间</th><th>状态</th></tr></thead>
           <tbody>
             <tr v-for="inv in supplements" :key="inv.id">
               <td>{{ inv.invoice_no || '-' }}</td>
               <td>{{ fmtMoney(inv.amount) }}</td>
-              <td><a href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
-              <td style="white-space:normal;min-width:160px">{{ inv.append_reason }}</td>
+              <td class="col-title"><a class="ellipsis" :title="inv.original_name" href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
+              <td><span class="ellipsis" :title="inv.append_reason">{{ inv.append_reason }}</span></td>
               <td>{{ fmtTime(inv.append_requested_at) }}</td>
               <td><span class="tag tag-orange">待财务复核</span></td>
             </tr>

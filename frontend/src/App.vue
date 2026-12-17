@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.1.2：OCR 多版式金额校验、识别置信度与追加发票必填修正
-const APP_VERSION = '2.1.2';
+// 2.2.0：本人节点手动处理、付款记录搜索与统一表格布局
+const APP_VERSION = '2.2.0';
 
 const route = useRoute();
 const router = useRouter();

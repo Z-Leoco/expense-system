@@ -5,16 +5,16 @@
       <button class="btn btn-primary btn-sm" @click="openEdit(null)">➕ 新增用户</button>
     </div>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>用户名</th><th>姓名</th><th>部门</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+      <table class="list-table">
+        <thead><tr><th>用户名</th><th>姓名</th><th class="mobile-hide">部门</th><th class="col-detail mobile-hide">角色</th><th class="mobile-hide">状态</th><th class="col-action">操作</th></tr></thead>
         <tbody>
           <tr v-for="u in list" :key="u.id">
-            <td>{{ u.username }}</td><td>{{ u.name }}</td><td>{{ u.department_name || '-' }}</td>
-            <td>
+            <td><span class="ellipsis" :title="u.username">{{ u.username }}</span></td><td><span class="ellipsis" :title="u.name">{{ u.name }}</span></td><td class="mobile-hide">{{ u.department_name || '-' }}</td>
+            <td class="col-detail mobile-hide">
               <span v-for="r in u.roles" :key="r" class="tag tag-blue" style="margin-right:4px">{{ ROLE_LABEL[r] }}</span>
             </td>
-            <td><span class="tag" :class="u.status ? 'tag-green' : 'tag-red'">{{ u.status ? '启用' : '停用' }}</span></td>
-            <td class="flex">
+            <td class="mobile-hide"><span class="tag" :class="u.status ? 'tag-green' : 'tag-red'">{{ u.status ? '启用' : '停用' }}</span></td>
+            <td class="col-action action-cell">
               <button class="btn btn-sm" @click="openEdit(u)">编辑</button>
               <button class="btn btn-sm btn-danger" @click="remove(u)">删除</button>
             </td>

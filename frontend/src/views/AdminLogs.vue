@@ -8,16 +8,16 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>详情</th><th>IP</th></tr></thead>
+      <table class="list-table">
+        <thead><tr><th class="col-time">时间</th><th class="mobile-hide">操作人</th><th>动作</th><th class="mobile-hide">对象</th><th class="col-detail">详情</th><th class="mobile-hide">IP</th></tr></thead>
         <tbody>
           <tr v-for="l in list" :key="l.id">
-            <td>{{ fmtTime(l.created_at) }}</td>
-            <td>{{ l.user_name || '-' }}</td>
+            <td class="col-time">{{ fmtTime(l.created_at) }}</td>
+            <td class="mobile-hide">{{ l.user_name || '-' }}</td>
             <td><span class="tag tag-blue">{{ l.action }}</span></td>
-            <td>{{ l.entity_type }} #{{ l.entity_id }}</td>
-            <td style="white-space:normal;max-width:360px">{{ l.detail }}</td>
-            <td>{{ l.ip }}</td>
+            <td class="mobile-hide">{{ l.entity_type }} #{{ l.entity_id }}</td>
+            <td class="col-detail"><span class="ellipsis" :title="l.detail">{{ l.detail }}</span></td>
+            <td class="mobile-hide">{{ l.ip }}</td>
           </tr>
         </tbody>
       </table>

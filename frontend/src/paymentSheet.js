@@ -16,8 +16,9 @@ export const PAY_F = {
   year: cell(435, 52, 139, { align: 'center' }), month: cell(535, 36, 139, { align: 'center' }),
   day: cell(600, 36, 139, { align: 'center' }),
   serialPrefix: cell(774, 84, 139, { align: 'center' }), serialNo: cell(912, 54, 139, { align: 'center' }),
-  payeeName: cell(300, 370, 174, { pl: 6 }), account: cell(300, 370, 221, { pl: 6 }),
-  bank: cell(300, 370, 267, { pl: 6 }),
+  // 收款单位/账号/开户行共用映射区：右边界保持 670，向左扩展 80px，避免长公司名称被截断。
+  payeeName: cell(220, 450, 174, { pl: 6 }), account: cell(220, 450, 221, { pl: 6 }),
+  bank: cell(220, 450, 267, { pl: 6 }),
   attachmentCount: cell(176, 76, 361, { align: 'center' }),
   amount: cell(446, 202, 361, { align: 'right', pr: 8, bold: true, hit: true }),
   reason: { x: 698, y: 204, w: 322, h: 326, size: 18, multiline: true },

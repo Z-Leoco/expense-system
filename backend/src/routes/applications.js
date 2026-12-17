@@ -221,7 +221,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// 提交申请：匹配流程 -> 生成审批步骤（含自审跳过）-> 发票查重拦截
+// 提交申请：匹配流程 -> 生成审批步骤（本人节点保留待办）-> 发票查重拦截
 router.post('/:id/submit', async (req, res) => {
   const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
   if (!app || app.applicant_id !== req.user.id) return res.status(404).json({ error: '申请不存在' });

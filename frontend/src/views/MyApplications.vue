@@ -13,21 +13,21 @@
       </div>
     </div>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>单号</th><th>类型</th><th>标题</th><th>金额</th><th>发票</th><th>状态</th><th>提交时间</th><th>操作</th></tr></thead>
+      <table class="list-table">
+        <thead><tr><th>单号</th><th class="mobile-hide">类型</th><th class="col-title">标题</th><th>金额</th><th class="mobile-hide">发票</th><th class="mobile-hide">状态</th><th class="col-time mobile-hide">提交时间</th><th class="col-action">操作</th></tr></thead>
         <tbody>
           <tr v-for="a in list" :key="a.id">
             <td>{{ a.app_no }}</td>
-            <td><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
-            <td><a href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.title }}</a></td>
+            <td class="mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
+            <td class="col-title"><a class="ellipsis" :title="a.title" href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.title }}</a></td>
             <td>{{ fmtMoney(a.amount) }}</td>
-            <td>
+            <td class="mobile-hide">
               {{ a.invoice_count }}
               <span v-if="a.dup_count" class="tag tag-red">重复{{ a.dup_count }}</span>
             </td>
-            <td><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
-            <td>{{ fmtTime(a.submitted_at) }}</td>
-            <td class="flex">
+            <td class="mobile-hide"><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
+            <td class="col-time mobile-hide">{{ fmtTime(a.submitted_at) }}</td>
+            <td class="col-action action-cell">
               <button v-if="['draft','rejected'].includes(a.status)" class="btn btn-sm"
                       @click="$router.push(a.type === 'expense' ? `/expense/${a.id}/edit` : `/apply/${a.id}/edit`)">编辑</button>
               <button v-if="['draft','cancelled'].includes(a.status)" class="btn btn-sm btn-danger" @click="remove(a)">删除</button>

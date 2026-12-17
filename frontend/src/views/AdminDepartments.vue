@@ -5,12 +5,12 @@
       <button class="btn btn-primary btn-sm" @click="openEdit(null)">➕ 新增部门</button>
     </div>
     <div class="table-wrap">
-      <table>
-        <thead><tr><th>部门名称</th><th>负责人（审批转交上级）</th><th>人数</th><th>操作</th></tr></thead>
+      <table class="list-table">
+        <thead><tr><th>部门名称</th><th class="mobile-hide">负责人（审批转交上级）</th><th>人数</th><th class="col-action">操作</th></tr></thead>
         <tbody>
           <tr v-for="d in list" :key="d.id">
-            <td>{{ d.name }}</td><td>{{ d.manager_name || '-' }}</td><td>{{ d.user_count }}</td>
-            <td class="flex">
+            <td><span class="ellipsis" :title="d.name">{{ d.name }}</span></td><td class="mobile-hide">{{ d.manager_name || '-' }}</td><td>{{ d.user_count }}</td>
+            <td class="col-action action-cell">
               <button class="btn btn-sm" @click="openEdit(d)">编辑</button>
               <button class="btn btn-sm btn-danger" @click="remove(d)">删除</button>
             </td>

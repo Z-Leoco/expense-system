@@ -9,7 +9,7 @@ const router = express.Router();
 // admin 在此被显式列出也只表示“可被明确指定为审批人”，不会获得其他角色的隐式代办权。
 router.use(authRequired, requireBusinessRole('approver', 'cashier', 'finance', 'branch_finance', 'admin'));
 
-// 待我审批：指定给我的步骤 + 我具备的角色的角色级步骤，且申请人不是本人
+// 待我审批：指定给我的步骤 + 我具备的角色的角色级步骤；本人申请也保留并手动处理
 router.get('/pending', async (req, res) => {
   const roles = req.user.roles.filter(r => ['approver', 'cashier', 'finance', 'branch_finance', 'admin'].includes(r));
   const pageSize = [20, 50, 100].includes(Number(req.query.pageSize)) ? Number(req.query.pageSize) : 20;
@@ -19,9 +19,8 @@ router.get('/pending', async (req, res) => {
      JOIN users u ON u.id = a.applicant_id
      LEFT JOIN departments d ON d.id = a.department_id`;
   const whereSql = `WHERE s.status = 'pending'
-       AND a.applicant_id <> ?
        AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))`;
-  const params = [req.user.id, req.user.id, roles.length ? roles : ['']];
+  const params = [req.user.id, roles.length ? roles : ['']];
   const total = Number((await query(`SELECT COUNT(*) c ${fromSql} ${whereSql}`, params))[0].c || 0);
   const list = await query(
     `SELECT a.id, a.app_no, a.title, a.amount, a.payee_name, a.submitted_at, a.status, a.type,
@@ -41,9 +40,9 @@ router.get('/count', async (req, res) => {
     `SELECT COUNT(*) c
      FROM approval_steps s
      JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order AND a.status = 'approving'
-     WHERE s.status = 'pending' AND a.applicant_id <> ?
+     WHERE s.status = 'pending'
        AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))`,
-    [req.user.id, req.user.id, roles.length ? roles : ['']]
+    [req.user.id, roles.length ? roles : ['']]
   );
   res.json({ count: Number(rows[0].c || 0) });
 });

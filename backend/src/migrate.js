@@ -59,8 +59,8 @@ async function ensureIndex(table, indexName, ddl) {
 
 /**
  * 修复所有审批中的历史异常步骤，而不只修当前步骤：
- * 本人审批、审批人/角色同时为空、审批人账号失效，一律跳过；随后重新定位首个有效待办。
- * 没有有效待办时进入出纳审核（状态值沿用 finance_review），current_step 归零。
+ * 仅审批人/角色同时为空、指定审批人账号失效时跳过；本人有效节点保留并手动处理。
+ * 随后重新定位首个有效待办；历史 skipped 不回退。
  */
 async function repairApprovalSteps() {
   const applications = await query(
@@ -343,7 +343,7 @@ async function migrate() {
   if (approvalRepair.skipped || approvalRepair.advanced || approvalRepair.completed) {
     console.log(`[migrate] approval repair: ${JSON.stringify(approvalRepair)}`);
   }
-  console.log('[migrate] approval self-skip runtime guard: self-skip-runtime-v3');
+  console.log('[migrate] approval manual-self runtime guard: manual-self-v4');
   console.log('[migrate] flow matching: department-amount-v1');
   console.log('[migrate] payment sheet: payment-sheet-png-v2');
   console.log('[migrate] security hardening: sec-v1');

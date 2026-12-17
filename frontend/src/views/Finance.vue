@@ -26,25 +26,25 @@
       可勾选多笔申请使用同一个交易流水号合并付款，也可在单行点击“付款”单独处理。
     </p>
     <div class="table-wrap">
-      <table>
+      <table class="list-table">
         <thead><tr>
           <th v-if="tab === 'approved' && isCashier && !isBranchPage" style="width:42px">
             <input type="checkbox" :checked="allSelected" @change="toggleAll" title="全选本页" />
           </th>
-          <th>单号</th><th>类型</th><th>标题</th><th>申请人</th>
-          <th v-if="tab === 'archived'">申请时间</th>
-          <th>金额</th><th>收款单位</th><th>发票数</th><th>操作</th>
+          <th>单号</th><th class="mobile-hide">类型</th><th class="col-title">标题</th><th class="mobile-hide">申请人</th>
+          <th v-if="tab === 'archived'" class="col-time mobile-hide">申请时间</th>
+          <th>金额</th><th class="col-payee mobile-hide">收款单位</th><th class="mobile-hide">发票数</th><th class="col-action">操作</th>
         </tr></thead>
         <tbody>
           <tr v-for="a in list" :key="a.id">
             <td v-if="tab === 'approved' && isCashier && !isBranchPage"><input type="checkbox" :value="a.id" v-model="selected" /></td>
             <td><a href="javascript:;" @click="$router.push(`/apply/${a.id}`)">{{ a.app_no }}</a></td>
-            <td><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
-            <td>{{ a.title }}</td><td>{{ a.applicant_name }}</td>
-            <td v-if="tab === 'archived'">{{ fmtTime(a.submitted_at) }}</td>
+            <td class="mobile-hide"><span class="tag" :class="a.type === 'expense' ? 'tag-purple' : 'tag-blue'">{{ a.type === 'expense' ? '报销' : '付款' }}</span></td>
+            <td class="col-title"><span class="ellipsis" :title="a.title">{{ a.title }}</span></td><td class="mobile-hide">{{ a.applicant_name }}</td>
+            <td v-if="tab === 'archived'" class="col-time mobile-hide">{{ fmtTime(a.submitted_at) }}</td>
             <td>{{ fmtMoney(a.amount) }}</td>
-            <td>{{ a.payee_name || '-' }}</td><td>{{ a.invoice_count }}</td>
-            <td class="flex">
+            <td class="col-payee mobile-hide"><span class="ellipsis" :title="a.payee_name || '-'">{{ a.payee_name || '-' }}</span></td><td class="mobile-hide">{{ a.invoice_count }}</td>
+            <td class="col-action action-cell">
               <template v-if="tab === 'finance_review' && isCashier">
                 <button class="btn btn-sm btn-primary" @click="review(a, 'approve')">审核通过</button>
                 <button class="btn btn-sm btn-danger" @click="review(a, 'reject')">驳回</button>

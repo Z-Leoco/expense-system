@@ -27,23 +27,23 @@
       </div>
       <p class="muted">仅显示已审批完成、已付款或已归档单据的追加申请；仍在审批流程中的追加发票随原审批流程处理。</p>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>申请单</th><th>申请人</th><th>发票</th><th>金额</th><th>追加理由</th><th>申请时间</th><th>操作</th></tr></thead>
+        <table class="list-table">
+          <thead><tr><th>申请单</th><th class="mobile-hide">申请人</th><th class="col-detail mobile-hide">发票</th><th class="mobile-hide">金额</th><th class="col-title">追加理由</th><th class="col-time mobile-hide">申请时间</th><th class="col-action">操作</th></tr></thead>
           <tbody>
             <tr v-for="r in supplements" :key="r.id">
               <td>
                 <a href="javascript:;" @click="$router.push(`/apply/${r.application_id}`)">{{ r.app_no }}</a>
-                <div class="muted" style="max-width:220px;white-space:normal">{{ r.title }}</div>
+                <div class="ellipsis muted" :title="r.title">{{ r.title }}</div>
               </td>
-              <td>{{ r.applicant_name }}</td>
-              <td>
+              <td class="mobile-hide">{{ r.applicant_name }}</td>
+              <td class="col-detail mobile-hide">
                 {{ r.invoice_no || '-' }}
-                <div><a href="#" @click.prevent="openInvoice(r.id)">{{ r.original_name }}</a></div>
+                <div><a class="ellipsis" :title="r.original_name" href="#" @click.prevent="openInvoice(r.id)">{{ r.original_name }}</a></div>
               </td>
-              <td>{{ fmtMoney(r.amount) }}</td>
-              <td style="white-space:normal;min-width:180px">{{ r.append_reason }}</td>
-              <td>{{ fmtTime(r.append_requested_at) }}</td>
-              <td class="flex">
+              <td class="mobile-hide">{{ fmtMoney(r.amount) }}</td>
+              <td class="col-title"><span class="ellipsis" :title="r.append_reason">{{ r.append_reason }}</span></td>
+              <td class="col-time mobile-hide">{{ fmtTime(r.append_requested_at) }}</td>
+              <td class="col-action action-cell">
                 <button class="btn btn-sm btn-primary" @click="reviewSupplement(r, 'approve')">同意</button>
                 <button class="btn btn-sm btn-danger" @click="reviewSupplement(r, 'reject')">驳回</button>
               </td>
@@ -60,13 +60,13 @@
         <button class="btn btn-primary btn-sm" @click="$router.push('/apply/new')">➕ 发起付款申请</button>
       </div>
       <div class="table-wrap">
-        <table>
-          <thead><tr><th>单号</th><th>标题</th><th>金额</th><th>状态</th><th>更新时间</th></tr></thead>
+        <table class="list-table">
+          <thead><tr><th>单号</th><th class="col-title">标题</th><th>金额</th><th class="mobile-hide">状态</th><th class="col-time mobile-hide">更新时间</th></tr></thead>
           <tbody>
             <tr v-for="a in s.recent" :key="a.id" style="cursor:pointer" @click="$router.push(`/apply/${a.id}`)">
-              <td>{{ a.app_no }}</td><td>{{ a.title }}</td><td>{{ fmtMoney(a.amount) }}</td>
-              <td><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
-              <td>{{ fmtTime(a.updated_at) }}</td>
+              <td>{{ a.app_no }}</td><td class="col-title"><span class="ellipsis" :title="a.title">{{ a.title }}</span></td><td>{{ fmtMoney(a.amount) }}</td>
+              <td class="mobile-hide"><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
+              <td class="col-time mobile-hide">{{ fmtTime(a.updated_at) }}</td>
             </tr>
           </tbody>
         </table>

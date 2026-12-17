@@ -7,18 +7,18 @@
     </div>
     <p class="muted mb">查询某张发票是否已在系统中报销过，防止重复报销。</p>
     <div class="table-wrap" v-if="searched">
-      <table>
-        <thead><tr><th>发票号码</th><th>开票日期</th><th>销售方</th><th>价税合计</th><th>所属申请单</th><th>申请人</th><th>申请状态</th><th>重复标记</th></tr></thead>
+      <table class="list-table">
+        <thead><tr><th>发票号码</th><th class="mobile-hide">开票日期</th><th class="col-payee">销售方</th><th>价税合计</th><th class="mobile-hide">所属申请单</th><th class="mobile-hide">申请人</th><th class="mobile-hide">申请状态</th><th class="mobile-hide">重复标记</th></tr></thead>
         <tbody>
           <tr v-for="i in list" :key="i.id">
             <td>{{ i.invoice_no || '-' }}</td>
-            <td>{{ i.invoice_date ? String(i.invoice_date).slice(0,10) : '-' }}</td>
-            <td>{{ i.seller || '-' }}</td>
+            <td class="mobile-hide">{{ i.invoice_date ? String(i.invoice_date).slice(0,10) : '-' }}</td>
+            <td class="col-payee"><span class="ellipsis" :title="i.seller || '-'">{{ i.seller || '-' }}</span></td>
             <td>{{ fmtMoney(i.amount) }}</td>
-            <td><a href="javascript:;" @click="$router.push(`/apply/${i.application_id}`)">{{ i.app_no }}</a></td>
-            <td>{{ i.applicant_name }}</td>
-            <td><span class="tag" :class="STATUS[i.status]?.cls">{{ STATUS[i.status]?.label }}</span></td>
-            <td><span v-if="i.dup_flag" class="tag tag-red">重复</span><span v-else class="tag tag-green">正常</span></td>
+            <td class="mobile-hide"><a href="javascript:;" @click="$router.push(`/apply/${i.application_id}`)">{{ i.app_no }}</a></td>
+            <td class="mobile-hide">{{ i.applicant_name }}</td>
+            <td class="mobile-hide"><span class="tag" :class="STATUS[i.status]?.cls">{{ STATUS[i.status]?.label }}</span></td>
+            <td class="mobile-hide"><span v-if="i.dup_flag" class="tag tag-red">重复</span><span v-else class="tag tag-green">正常</span></td>
           </tr>
         </tbody>
       </table>

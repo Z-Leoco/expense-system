@@ -23,7 +23,7 @@ app.use('/api', rateLimit({
 }));
 
 app.get('/api/health', (req, res) => res.json({
-  ok: true, ts: Date.now(), approvalFlow: 'self-skip-runtime-v3',
+  ok: true, ts: Date.now(), approvalFlow: 'manual-self-v4',
   flowMatching: 'department-amount-hr-v2', workflow: 'configurable-finance-nodes-v1', branchFinance: 'branch-isolation-v1', paymentSheet: 'payment-sheet-png-v2',
   securityHardening: 'sec-v1'
 }));

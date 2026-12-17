@@ -20,9 +20,9 @@ router.get('/summary', async (req, res) => {
     const r = await query(
       `SELECT COUNT(*) c FROM approval_steps s
        JOIN applications a ON a.id = s.application_id AND a.current_step = s.step_order
-       WHERE s.status = 'pending' AND a.status = 'approving' AND a.applicant_id <> ?
+       WHERE s.status = 'pending' AND a.status = 'approving'
          AND (s.approver_id = ? OR (s.approver_id IS NULL AND s.role_required IN (?)))`,
-      [uid, uid, roleList.length ? roleList : ['']]);
+      [uid, roleList.length ? roleList : ['']]);
     pendingApproval = r[0].c;
   }
 
