@@ -10,7 +10,7 @@ const { authRequired } = require('../middleware/auth');
 const { audit } = require('../middleware/audit');
 const { recognizeInvoice, toMoney } = require('../utils/ocr');
 const { decodeOriginalName } = require('../utils/upload');
-const { normalizeExpenseSheet } = require('../utils/formSheet');
+const { normalizeExpenseSheet, normalizeExpenseSheets } = require('../utils/formSheet');
 
 const router = express.Router();
 router.use(authRequired);
@@ -86,7 +86,15 @@ function parseExpenseWorkbook(filePath) {
       remark: txt(cell(`L${r}`))
     });
   }
-  if (!title) throw new Error('未读取到 A1 主题，请确认使用的是标准报销单模板');
+  // 主题、所属部门、报销人、报销时间为必填：任一为空即拒绝上传，明确提示缺哪些字段、是否空表
+  const missingFields = [];
+  if (!title) missingFields.push('主题');
+  if (!department) missingFields.push('所属部门');
+  if (!applicant) missingFields.push('报销人');
+  if (!expenseDate) missingFields.push('报销时间');
+  if (missingFields.length) {
+    throw new Error(`报销单信息不完整，缺少：${missingFields.join('、')}。请填写完整报销单，检查主题、所属部门、报销人、报销时间是否已填写，确认不是空表后再上传`);
+  }
   if (!items.length) throw new Error('A5 起未读取到任何明细行（序号列需有值）');
   const round = n => Math.round(n * 100) / 100;
   const declaredTotal = num(cell('G15')) ?? num(cell('H15')); // G15:H15 常为合并单元格
@@ -310,12 +318,13 @@ router.put('/:id/items', async (req, res) => {
     }
     total = Math.round(total * 100) / 100;
     await conn.query('UPDATE applications SET amount = ? WHERE id = ?', [total, app.id]);
-    if (req.body?.sheet) {
-      const sheet = JSON.stringify(normalizeExpenseSheet(req.body.sheet));
+    // 费用报销单支持多张：统一以数组形式存储（旧单对象在读取时转为单元素数组，不改动旧数据）
+    if (req.body?.sheets || req.body?.sheet) {
+      const sheets = normalizeExpenseSheets(req.body.sheets ?? req.body.sheet);
       await conn.query(
         `INSERT INTO application_expense_sheets(application_id, data) VALUES(?,?)
          ON DUPLICATE KEY UPDATE data=VALUES(data), updated_at=NOW()`,
-        [app.id, sheet]
+        [app.id, JSON.stringify(sheets)]
       );
     }
     await conn.commit();
@@ -324,7 +333,7 @@ router.put('/:id/items', async (req, res) => {
     }
     await audit(req, 'save_expense_items', 'application', app.id, { items: items.length, total });
     res.json({ items: await attachItemFiles(await query('SELECT * FROM expense_items WHERE application_id = ? ORDER BY seq', [app.id])), total,
-      sheet: req.body?.sheet ? normalizeExpenseSheet(req.body.sheet) : null });
+      sheets: (req.body?.sheets || req.body?.sheet) ? normalizeExpenseSheets(req.body.sheets ?? req.body.sheet) : null });
   } catch (e) {
     await conn.rollback();
     throw e;

@@ -110,7 +110,16 @@ function applicationToPaymentSheet(app) {
   return sheet;
 }
 
+// 将随单费用报销单规范化为“多张”数组。
+// 兼容两种历史/新数据形态：数组（新申请，可多张）与单对象（旧申请，视为 1 张）。
+// 仅用于保存与提交校验；详情展示仍用原始存储数据以保留原填报日期。
+function normalizeExpenseSheets(raw) {
+  if (raw == null) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list.filter(x => x && typeof x === 'object').map(normalizeExpenseSheet);
+}
+
 module.exports = {
   text, dateParts, paymentSlotsFromAmount, expenseSlotsFromAmount,
-  normalizeExpenseSheet, normalizePaymentSheet, paymentTitle, applicationToPaymentSheet
+  normalizeExpenseSheet, normalizeExpenseSheets, normalizePaymentSheet, paymentTitle, applicationToPaymentSheet
 };

@@ -71,10 +71,24 @@
       <input ref="voucherInput" type="file" hidden multiple @change="uploadItemFiles" />
     </div>
 
-    <div class="card" v-if="loaded">
-      <h3>费用报销单（随本申请一起提交审批）</h3>
-      <p class="muted mb">报销人、领款人提交前必填；大写金额前置空位自动用 ⊗ 封口。</p>
-      <ExpenseSheet v-model="sheet" />
+    <div class="card" v-if="loaded && hasInvoiced">
+      <div class="flex-between mb">
+        <h3 style="margin:0">费用报销单（随本申请一起提交审批）</h3>
+        <div class="flex no-print">
+          <button type="button" class="btn btn-sm" @click="addSheet">＋ 新增</button>
+          <button v-if="sheets.length >= 2" type="button" class="btn btn-sm btn-danger" @click="removeSheet">删除</button>
+          <button v-else type="button" class="btn btn-sm" @click="resetSheet">重置</button>
+        </div>
+      </div>
+      <p class="muted mb">存在有发票金额，需填写费用报销单说明发票金额用途；报销人、领款人提交前必填，大写金额前置空位自动用 ⊗ 封口。可新增多张，用左右箭头或鼠标滚轮切换。</p>
+      <div class="sheet-carousel" @wheel.prevent="onSheetWheel">
+        <div class="flex-between mb no-print">
+          <button type="button" class="btn btn-sm" :disabled="cur <= 0" @click="cur--">← 上一张</button>
+          <span class="muted">共 {{ sheets.length }} 张 · 当前第 {{ cur + 1 }} 张</span>
+          <button type="button" class="btn btn-sm" :disabled="cur >= sheets.length - 1" @click="cur++">下一张 →</button>
+        </div>
+        <ExpenseSheet v-if="sheets[cur]" v-model="sheets[cur]" />
+      </div>
     </div>
 
     <div class="flex mt">
@@ -86,7 +100,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, inject } from 'vue';
+import { ref, computed, watch, onMounted, inject } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { api } from '../api';
 import { fmtMoney } from '../store';
@@ -104,7 +118,21 @@ const parsing = ref(false);
 const saving = ref(false);
 const appInfo = ref({ title: '', declared_department: '', declared_applicant: '', expense_date: '' });
 const items = ref([]);
-const sheet = ref(blankSheet());
+const sheets = ref([]);
+const cur = ref(0);
+// 存在“有发票金额”时才需要随单费用报销单（无发票金额的凭证必传逻辑不变）
+const hasInvoiced = computed(() => items.value.some(i => Number(i.invoiced_amount) > 0));
+// 出现费用报销单且为空时自动补一张空白单
+watch(hasInvoiced, v => { if (v && !sheets.value.length) { sheets.value = [blankSheet()]; cur.value = 0; } }, { immediate: true });
+watch(() => sheets.value.length, n => { if (cur.value > n - 1) cur.value = Math.max(0, n - 1); });
+function addSheet() { sheets.value.push(blankSheet()); cur.value = sheets.value.length - 1; }
+function removeSheet() { if (sheets.value.length >= 2) { sheets.value.splice(cur.value, 1); cur.value = Math.max(0, Math.min(cur.value, sheets.value.length - 1)); } }
+function resetSheet() { sheets.value[cur.value] = blankSheet(); }
+function onSheetWheel(e) {
+  if (sheets.value.length < 2) return;
+  if (e.deltaY > 0 && cur.value < sheets.value.length - 1) cur.value++;
+  else if (e.deltaY < 0 && cur.value > 0) cur.value--;
+}
 const invoiceInput = ref(null);
 const voucherInput = ref(null);
 const pickIdx = ref(-1);
@@ -130,7 +158,9 @@ onMounted(async () => {
   appInfo.value = { title: a.title, declared_department: a.declared_department,
     declared_applicant: a.declared_applicant, expense_date: a.expense_date ? String(a.expense_date).slice(0, 10) : '' };
   items.value = (r.items || []).map(normItem);
-  sheet.value = mergeSheet(r.sheet?.data || {});
+  const sd = r.sheet?.data;
+  const arr = sd == null ? [] : (Array.isArray(sd) ? sd : [sd]);
+  sheets.value = arr.map(s => mergeSheet(s)); cur.value = 0;
   loaded.value = true;
 });
 
@@ -153,7 +183,7 @@ async function uploadXlsx(e) {
       declared_applicant: r.application.declared_applicant,
       expense_date: r.application.expense_date ? String(r.application.expense_date).slice(0, 10) : '' };
     items.value = r.items.map(normItem);
-    sheet.value = blankSheet(); loaded.value = true;
+    sheets.value = []; cur.value = 0; loaded.value = true;
     toast(`解析成功：${r.items.length} 行，合计 ${fmtMoney(r.application.amount)}`);
   } catch (err) { toast(err.message, 'err'); } finally { parsing.value = false; }
 }
@@ -166,7 +196,7 @@ function addRow() {
 
 async function saveItems() {
   const r = await api.put(`/expense/${appId.value}/items`, {
-    items: items.value.map(({ _key, _uploading, invoice_files, voucher_files, ...it }) => it), sheet: sheet.value });
+    items: items.value.map(({ _key, _uploading, invoice_files, voucher_files, ...it }) => it), sheets: hasInvoiced.value ? sheets.value : [] });
   items.value = r.items.map(normItem);
   return r;
 }
@@ -176,11 +206,17 @@ async function save(submit) {
   try {
     await saveItems();
     if (!submit) { toast('草稿及费用报销单已保存'); router.push('/my'); return; }
-    if (!sheet.value.dept.trim() || !sheet.value.rows.some(r => r.purpose.trim() && Number(r.amount) > 0)) {
-      toast('请填写费用报销单部门，并至少填写一行用途和有效金额', 'err'); return;
-    }
-    if (!String(sheet.value.sig.applicant || '').trim() || !String(sheet.value.sig.receiver || '').trim()) {
-      toast('费用报销单的“报销人”和“领款人”均为必填项', 'err'); return;
+    if (hasInvoiced.value) {
+      if (!sheets.value.length) { toast('存在有发票金额，请至少填写一张费用报销单', 'err'); return; }
+      for (let i = 0; i < sheets.value.length; i++) {
+        const s = sheets.value[i];
+        if (!String(s.dept || '').trim() || !s.rows.some(r => String(r.purpose || '').trim() && Number(r.amount) > 0)) {
+          cur.value = i; toast(`第 ${i + 1} 张费用报销单未填完整：请填写部门，并至少一行用途和有效金额`, 'err'); return;
+        }
+        if (!String(s.sig.applicant || '').trim() || !String(s.sig.receiver || '').trim()) {
+          cur.value = i; toast(`第 ${i + 1} 张费用报销单的“报销人”和“领款人”均为必填项`, 'err'); return;
+        }
+      }
     }
     const missingInvoice = items.value.filter(i => Number(i.invoiced_amount) > 0 && !i.invoice_files.length).map(i => i.seq);
     const missingVoucher = items.value.filter(i => Number(i.uninvoiced_amount) > 0 && !i.voucher_files.length).map(i => i.seq);

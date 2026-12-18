@@ -42,13 +42,18 @@
       </p>
     </div>
 
-    <div class="card" v-if="app.type === 'expense' && sheet?.data">
+    <div class="card" v-if="app.type === 'expense' && sheetList.length">
       <div class="flex-between mb">
         <h3 style="margin:0">随单费用报销单</h3>
         <span class="muted">随申请一同提交和审批</span>
       </div>
-      <ExpenseSheet :model-value="sheet.data" readonly :actions="store.hasRole('finance','branch_finance')"
-                    :file-name="`费用报销单-${app.app_no}`" />
+      <div class="flex-between mb no-print" v-if="sheetList.length > 1">
+        <button type="button" class="btn btn-sm" :disabled="sheetCur <= 0" @click="sheetCur--">← 上一张</button>
+        <span class="muted">共 {{ sheetList.length }} 张 · 当前第 {{ sheetCur + 1 }} 张</span>
+        <button type="button" class="btn btn-sm" :disabled="sheetCur >= sheetList.length - 1" @click="sheetCur++">下一张 →</button>
+      </div>
+      <ExpenseSheet :model-value="currentSheet" readonly :actions="store.hasRole('finance','branch_finance')"
+                    :file-name="`费用报销单-${app.app_no}${sheetList.length > 1 ? '-' + (sheetCur + 1) : ''}`" />
       <p v-if="!store.hasRole('finance','branch_finance')" class="muted mt">仅财务人员可下载图片或打印 A4。</p>
     </div>
 
@@ -197,6 +202,11 @@
                     placeholder="例如：报销时遗漏、后补收到电子发票等"></textarea>
         </div>
       </div>
+      <div v-if="app.type === 'expense' && stagedInvoices.length" class="append-sheet">
+        <h3>追加发票费用报销单 <span class="req">*</span></h3>
+        <p class="muted mb">本批追加发票须随单填写一张费用报销单，说明发票金额用途；报销人、领款人必填，提交追加发票前需填完整。</p>
+        <ExpenseSheet v-model="appendSheet" />
+      </div>
       <div v-if="!stagedInvoices.length" class="empty">暂无待提交的暂存发票</div>
     </div>
 
@@ -246,6 +256,7 @@ import { store, STATUS, ROLE_LABEL, fmtMoney, fmtTime } from '../store';
 import ExpenseSheet from '../components/ExpenseSheet.vue';
 import PaymentSheet from '../components/PaymentSheet.vue';
 import { openFile } from '../fileLink';
+import { blankSheet } from '../expenseSheet';
 
 const route = useRoute();
 const toast = inject('toast');
@@ -258,13 +269,19 @@ const payment = ref(null);
 const supplements = ref([]);
 const stagedInvoices = ref([]);
 const sheet = ref(null);
+const sheetCur = ref(0);
+// 随单费用报销单统一按数组处理（多张轮播；历史单对象视为 1 张）
+const sheetList = computed(() => { const d = sheet.value?.data; return d == null ? [] : (Array.isArray(d) ? d : [d]); });
+const currentSheet = computed(() => sheetList.value[Math.min(sheetCur.value, sheetList.value.length - 1)]);
+// 追加发票随单费用报销单（仅报销申请）
+const appendSheet = ref(blankSheet());
 const uploading = ref(false);
 const submittingAppend = ref(false);
 
 const canAppend = computed(() => app.value && ['approving', 'finance_review', 'approved', 'paid', 'archived'].includes(app.value.status));
 const sourceFile = computed(() => attachments.value.find(a => a.kind === 'source'));
 const otherAttachments = computed(() => attachments.value.filter(a => a.kind === 'other'));
-const canDownloadPackage = computed(() => invoices.value.length > 0 || attachments.value.some(a => ['voucher','item'].includes(a.kind)) || !!sheet.value?.data);
+const canDownloadPackage = computed(() => invoices.value.length > 0 || attachments.value.some(a => ['voucher','item'].includes(a.kind)) || sheetList.value.length > 0);
 const openInvoice = (id) => openFile(`/api/files/invoice/${id}`);
 const openAttachment = (a, download = false) => openFile(`/api/files/attachment/${a.id}`, download);
 const openZip = () => openFile(`/api/files/application/${app.value?.id}/zip`);
@@ -356,11 +373,21 @@ async function submitStagedInvoices() {
       if (empty) { toast(`请填写发票 ${inv.original_name} 的${label}`, 'err'); return; }
     }
   }
+  if (app.value.type === 'expense') {
+    const s = appendSheet.value;
+    if (!String(s.dept || '').trim() || !s.rows.some(r => String(r.purpose || '').trim() && Number(r.amount) > 0)) {
+      toast('追加发票需随单填写费用报销单：报销部门及至少一行用途和有效金额为必填', 'err'); return;
+    }
+    if (!String(s.sig.applicant || '').trim() || !String(s.sig.receiver || '').trim()) {
+      toast('追加发票的费用报销单中“报销人”和“领款人”均为必填项', 'err'); return;
+    }
+  }
   if (!confirm(`确认提交 ${stagedInvoices.value.length} 张发票？提交后将冻结本批发票信息。`)) return;
   submittingAppend.value = true;
   try {
     const r = await api.post('/invoices/supplements/submit', {
       application_id: app.value.id,
+      sheet: app.value.type === 'expense' ? appendSheet.value : undefined,
       invoices: stagedInvoices.value.map(i => ({
         id: i.id, invoice_no: i.invoice_no, invoice_date: i.invoice_date,
         seller: i.seller, buyer: i.buyer, amount: i.amount, tax_amount: i.tax_amount,
@@ -368,6 +395,7 @@ async function submitStagedInvoices() {
       }))
     });
     toast(r.message || '发票已提交');
+    appendSheet.value = blankSheet(); sheetCur.value = 0;
     await load();
     window.dispatchEvent(new Event('finance-todo-refresh'));
   } catch (err) {

@@ -101,6 +101,8 @@ router.get('/:id', async (req, res) => {
        WHERE e.application_id = ? ORDER BY e.seq`, [app.id]);
     await attachExpenseFiles(items);
     sheet = await loadSheet(app.id);
+    // 报销单统一以数组返回（支持多张）；历史单对象转为单元素数组，旧数据保持不变
+    if (sheet) sheet.data = Array.isArray(sheet.data) ? sheet.data : (sheet.data ? [sheet.data] : []);
   } else {
     // 升级前的历史付款申请没有随单 JSON，用原有核心字段即时映射，保证详情和打包仍可用。
     sheet = await loadSheet(app.id);
@@ -244,14 +246,25 @@ router.post('/:id/submit', async (req, res) => {
       error: `第 ${missingVoucher.map(r => r.seq).join('、')} 行填写了无发票金额，必须上传凭证` });
     if (missingAny.length) return res.status(400).json({
       error: `第 ${missingAny.map(r => r.seq).join('、')} 行未上传发票或凭证` });
-    const sheetRow = (await query('SELECT data FROM application_expense_sheets WHERE application_id = ?', [app.id]))[0];
-    const sheet = sheetRow ? (typeof sheetRow.data === 'string' ? JSON.parse(sheetRow.data) : sheetRow.data) : null;
-    const hasSheetRow = sheet?.rows?.some(r => String(r.purpose || '').trim() && Number(r.amount) > 0);
-    if (!sheet || !String(sheet.dept || '').trim() || !hasSheetRow) {
-      return res.status(400).json({ error: '请填写随单费用报销单：报销部门及至少一行用途和有效金额为必填' });
-    }
-    if (!String(sheet?.sig?.applicant || '').trim() || !String(sheet?.sig?.receiver || '').trim()) {
-      return res.status(400).json({ error: '费用报销单的“报销人”和“领款人”均为必填项，请填写后再提交审批' });
+    // 费用报销单：仅当存在“有发票金额”时才要求随单填写；此时每张都必须填完整
+    const hasInvoiced = fileRows.some(r => Number(r.invoiced_amount) > 0);
+    if (hasInvoiced) {
+      const sheetRow = (await query('SELECT data FROM application_expense_sheets WHERE application_id = ?', [app.id]))[0];
+      const raw = sheetRow ? (typeof sheetRow.data === 'string' ? JSON.parse(sheetRow.data) : sheetRow.data) : null;
+      const sheets = raw == null ? [] : (Array.isArray(raw) ? raw : [raw]);
+      if (!sheets.length) {
+        return res.status(400).json({ error: '存在有发票金额，请填写随单费用报销单：报销部门及至少一行用途和有效金额为必填' });
+      }
+      for (let i = 0; i < sheets.length; i++) {
+        const s = sheets[i] || {};
+        const hasRow = (s.rows || []).some(r => String(r.purpose || '').trim() && Number(r.amount) > 0);
+        if (!String(s.dept || '').trim() || !hasRow) {
+          return res.status(400).json({ error: `第 ${i + 1} 张费用报销单未填完整：报销部门及至少一行用途和有效金额为必填` });
+        }
+        if (!String(s.sig?.applicant || '').trim() || !String(s.sig?.receiver || '').trim()) {
+          return res.status(400).json({ error: `第 ${i + 1} 张费用报销单的“报销人”和“领款人”均为必填项` });
+        }
+      }
     }
   }
 

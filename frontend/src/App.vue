@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.2.1：表格短字段列完整显示不省略，长文本列省略并悬浮提示全文
-const APP_VERSION = '2.2.1';
+// 2.3.0：报销单上传校验、费用报销单多张轮播与追加发票随单报销单
+const APP_VERSION = '2.3.0';
 
 const route = useRoute();
 const router = useRouter();

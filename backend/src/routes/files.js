@@ -155,7 +155,7 @@ router.get('/application/:id/zip', async (req, res) => {
   );
   const sheetRow = (await query('SELECT data FROM application_expense_sheets WHERE application_id = ?', [app.id]))[0];
   const sheetData = sheetRow ? (typeof sheetRow.data === 'string' ? JSON.parse(sheetRow.data) : sheetRow.data) : null;
-  const hasSheet = app.type === 'payment' || !!sheetData;
+  const hasSheet = app.type === 'payment' || (sheetData != null && (Array.isArray(sheetData) ? sheetData.length > 0 : true));
   if (!invoices.length && !vouchers.length && !hasSheet) return res.status(404).json({ error: '该申请没有可打包的发票或单据' });
 
   res.setHeader('Content-Type', 'application/zip');
@@ -189,11 +189,18 @@ router.get('/application/:id/zip', async (req, res) => {
 
   let sheetAdded = false;
   if (hasSheet) {
-    const png = await renderApplicationSheetPng(app, sheetData);
+    // 报销单可能为多张（数组），逐张生成 PNG；付款申请书仍为单张
+    const sheetList = app.type === 'expense'
+      ? (sheetData == null ? [] : (Array.isArray(sheetData) ? sheetData : [sheetData]))
+      : [sheetData];
     const folder = app.type === 'expense' ? '费用报销单' : '付款申请书';
     const base = app.type === 'expense' ? '费用报销单' : '付款申请书';
-    archive.append(png, { name: `${folder}/${base}-${app.app_no}.png` });
-    sheetAdded = true;
+    for (let i = 0; i < sheetList.length; i++) {
+      const png = await renderApplicationSheetPng(app, sheetList[i]);
+      const suffix = sheetList.length > 1 ? `-${i + 1}` : '';
+      archive.append(png, { name: `${folder}/${base}-${app.app_no}${suffix}.png` });
+      sheetAdded = true;
+    }
   }
 
   await audit(req, 'download_invoice_sheet_zip', 'application', app.id,

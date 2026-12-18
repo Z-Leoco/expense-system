@@ -9,6 +9,7 @@ const { authRequired, requireRole } = require('../middleware/auth');
 const { audit, auditTx } = require('../middleware/audit');
 const { recognizeInvoice, toMoney } = require('../utils/ocr');
 const { decodeOriginalName } = require('../utils/upload');
+const { normalizeExpenseSheets } = require('../utils/formSheet');
 
 const router = express.Router();
 router.use(authRequired);
@@ -314,6 +315,22 @@ router.post('/supplements/submit', async (req, res) => {
 
     const needsFinanceReview = FINANCE_APPEND.includes(app.status);
     const appendStatus = needsFinanceReview ? 'pending' : 'none';
+
+    // 报销申请追加发票：必须随本批发票提交一张费用报销单（用于说明发票金额用途）；付款申请不涉及
+    let appendSheet = null;
+    if (app.type === 'expense') {
+      appendSheet = normalizeExpenseSheets(req.body?.sheet)[0] || null;
+      const hasRow = appendSheet && (appendSheet.rows || []).some(r => String(r.purpose || '').trim() && Number(r.amount) > 0);
+      if (!appendSheet || !String(appendSheet.dept || '').trim() || !hasRow) {
+        await conn.rollback();
+        return res.status(400).json({ error: '追加发票需随单填写一张费用报销单：报销部门及至少一行用途和有效金额为必填' });
+      }
+      if (!String(appendSheet.sig?.applicant || '').trim() || !String(appendSheet.sig?.receiver || '').trim()) {
+        await conn.rollback();
+        return res.status(400).json({ error: '追加发票的费用报销单中“报销人”和“领款人”均为必填项' });
+      }
+    }
+
     for (let i = 0; i < ids.length; i++) {
       const n = normalized[i];
       await conn.query(
@@ -324,6 +341,22 @@ router.post('/supplements/submit', async (req, res) => {
         // 税额非必填：前端未提供时保留 OCR 已识别的税额，不被空值覆盖
         [n.invoice_no, n.invoice_date, n.seller, n.buyer, n.amount, n.tax_amount,
          n.append_reason, appendStatus, n.invoice_no, ids[i]]
+      );
+    }
+    // 将追加发票对应的费用报销单追加到本申请的随单报销单数组（保留历史数据，统一转数组）
+    if (appendSheet) {
+      const [sheetRows] = await conn.query('SELECT data FROM application_expense_sheets WHERE application_id=? FOR UPDATE', [app.id]);
+      const rawData = sheetRows[0]?.data;
+      let arr = [];
+      if (rawData != null) {
+        const parsed = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+        arr = Array.isArray(parsed) ? parsed : [parsed];
+      }
+      arr.push(appendSheet);
+      await conn.query(
+        `INSERT INTO application_expense_sheets(application_id, data) VALUES(?,?)
+         ON DUPLICATE KEY UPDATE data=VALUES(data), updated_at=NOW()`,
+        [app.id, JSON.stringify(arr)]
       );
     }
     await auditTx(conn, req, needsFinanceReview ? 'request_append_invoices' : 'append_invoices',
