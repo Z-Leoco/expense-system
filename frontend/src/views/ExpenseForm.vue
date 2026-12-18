@@ -80,8 +80,8 @@
           <button v-else type="button" class="btn btn-sm" @click="resetSheet">重置</button>
         </div>
       </div>
-      <p class="muted mb">存在有发票金额，需填写费用报销单说明发票金额用途；报销人、领款人提交前必填，大写金额前置空位自动用 ⊗ 封口。可新增多张，用左右箭头或鼠标滚轮切换。</p>
-      <div class="sheet-carousel" @wheel.prevent="onSheetWheel">
+      <p class="muted mb">存在有发票金额，需填写费用报销单说明发票金额用途；报销人、领款人提交前必填，大写金额前置空位自动用 ⊗ 封口。可新增多张，用左右箭头切换。</p>
+      <div class="sheet-carousel">
         <div class="flex-between mb no-print">
           <button type="button" class="btn btn-sm" :disabled="cur <= 0" @click="cur--">← 上一张</button>
           <span class="muted">共 {{ sheets.length }} 张 · 当前第 {{ cur + 1 }} 张</span>
@@ -128,11 +128,6 @@ watch(() => sheets.value.length, n => { if (cur.value > n - 1) cur.value = Math.
 function addSheet() { sheets.value.push(blankSheet()); cur.value = sheets.value.length - 1; }
 function removeSheet() { if (sheets.value.length >= 2) { sheets.value.splice(cur.value, 1); cur.value = Math.max(0, Math.min(cur.value, sheets.value.length - 1)); } }
 function resetSheet() { sheets.value[cur.value] = blankSheet(); }
-function onSheetWheel(e) {
-  if (sheets.value.length < 2) return;
-  if (e.deltaY > 0 && cur.value < sheets.value.length - 1) cur.value++;
-  else if (e.deltaY < 0 && cur.value > 0) cur.value--;
-}
 const invoiceInput = ref(null);
 const voucherInput = ref(null);
 const pickIdx = ref(-1);

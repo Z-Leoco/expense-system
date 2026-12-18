@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.3.0：报销单上传校验、费用报销单多张轮播与追加发票随单报销单
-const APP_VERSION = '2.3.0';
+// 2.3.1：费用报销单多张切换改为仅手动箭头（去除鼠标滚轮）
+const APP_VERSION = '2.3.1';
 
 const route = useRoute();
 const router = useRouter();
