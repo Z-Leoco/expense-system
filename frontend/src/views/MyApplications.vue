@@ -28,7 +28,7 @@
             <td class="col-status mobile-hide" :title="STATUS[a.status]?.label"><span class="tag" :class="STATUS[a.status]?.cls">{{ STATUS[a.status]?.label }}</span></td>
             <td class="col-time mobile-hide" :title="fmtTime(a.submitted_at)">{{ fmtTime(a.submitted_at) }}</td>
             <td class="col-action action-cell">
-              <button v-if="['draft','rejected'].includes(a.status)" class="btn btn-sm"
+              <button v-if="['draft','rejected','cancelled'].includes(a.status)" class="btn btn-sm"
                       @click="$router.push(a.type === 'expense' ? `/expense/${a.id}/edit` : `/apply/${a.id}/edit`)">编辑</button>
               <button v-if="['draft','cancelled'].includes(a.status)" class="btn btn-sm btn-danger" @click="remove(a)">删除</button>
               <button v-if="a.status === 'approving'" class="btn btn-sm btn-danger" @click="cancel(a)">撤回</button>

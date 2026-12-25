@@ -161,7 +161,7 @@ async function getOwnedApp(id, user) {
   return app;
 }
 
-const EDITABLE = ['draft', 'rejected'];
+const EDITABLE = ['draft', 'rejected', 'cancelled'];
 
 async function getItemFiles(item) {
   const invoiceFiles = await query(

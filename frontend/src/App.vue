@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.3.3：报销明细移除手动添加行，新增明细通过重新上传报销表完成
-const APP_VERSION = '2.3.3';
+// 2.4.0：已撤回申请支持重新编辑并提交，保留原发票且避免重复查重
+const APP_VERSION = '2.4.0';
 
 const route = useRoute();
 const router = useRouter();

@@ -93,7 +93,7 @@ router.post('/application/:id/other-attachments', otherUploadMiddleware, async (
     cleanupUploaded(files);
     return res.status(404).json({ error: '付款申请不存在' });
   }
-  if (!['draft', 'rejected'].includes(app.status)) {
+  if (!['draft', 'rejected', 'cancelled'].includes(app.status)) {
     cleanupUploaded(files);
     return res.status(400).json({ error: '当前状态不可修改其他附件' });
   }
@@ -125,13 +125,13 @@ router.post('/application/:id/other-attachments', otherUploadMiddleware, async (
   });
 });
 
-// 删除其他附件或报销明细凭证（仅申请人、草稿/驳回状态）
+// 删除其他附件或报销明细凭证（仅申请人、草稿/驳回/撤回状态）
 router.delete('/attachment/:id', async (req, res) => {
   const att = (await query("SELECT * FROM attachments WHERE id = ? AND kind IN ('other','voucher','item')", [req.params.id]))[0];
   if (!att) return res.status(404).json({ error: '附件不存在' });
   const app = (await query('SELECT * FROM applications WHERE id = ?', [att.application_id]))[0];
   if (!app || app.applicant_id !== req.user.id) return res.status(403).json({ error: '无权删除该附件' });
-  if (!['draft', 'rejected'].includes(app.status)) return res.status(400).json({ error: '当前状态不可删除附件' });
+  if (!['draft', 'rejected', 'cancelled'].includes(app.status)) return res.status(400).json({ error: '当前状态不可删除附件' });
   await query('DELETE FROM attachments WHERE id = ?', [att.id]);
   await query('UPDATE expense_items SET attachment_id=NULL WHERE attachment_id=?', [att.id]);
   fs.promises.unlink(path.join(config.uploadDir, att.file_path)).catch(() => {});

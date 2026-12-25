@@ -111,14 +111,14 @@ function normalizeInvoiceInput(raw = {}) {
 }
 
 // 上传发票附件 -> OCR -> 查重
-// 草稿/驳回：正常编辑；审批中/财务审核：追加后随原流程处理；
+// 草稿/驳回/撤回：正常编辑；审批中/财务审核：追加后随原流程处理；
 // 待付款/已付款/已归档：追加后进入财务“追加发票申请”复核，同意后才正式入单。
-const UPLOAD_EDIT = ['draft', 'rejected'];
+const UPLOAD_EDIT = ['draft', 'rejected', 'cancelled'];
 // 提交后的在途及已归档申请均可追加；撤回单不可追加。
 const UPLOAD_APPEND = ['approving', 'finance_review', 'approved', 'paid', 'archived'];
 const FINANCE_APPEND = ['approved', 'paid', 'archived'];
-// 只有草稿/被驳回的申请允许修改或删除发票
-const INVOICE_EDITABLE = ['draft', 'rejected'];
+// 只有草稿/被驳回/已撤回的申请允许修改或删除发票
+const INVOICE_EDITABLE = ['draft', 'rejected', 'cancelled'];
 
 router.post('/upload', upload.single('file'), async (req, res) => {
   const discard = () => req.file ? fs.promises.unlink(req.file.path).catch(() => {}) : Promise.resolve();

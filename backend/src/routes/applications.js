@@ -193,7 +193,7 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
   if (!app || app.applicant_id !== req.user.id || app.type !== 'payment') return res.status(404).json({ error: '申请不存在' });
-  if (!['draft', 'rejected'].includes(app.status)) return res.status(400).json({ error: '当前状态不可编辑' });
+  if (!['draft', 'rejected', 'cancelled'].includes(app.status)) return res.status(400).json({ error: '当前状态不可编辑' });
   const sheet = normalizePaymentSheet(req.body?.sheet || req.body || {});
   const amount = parseFloat(sheet.amount);
   if (!(amount > 0) || amount > 9999999.99 || !sheet.payeeName) {
@@ -227,7 +227,7 @@ router.put('/:id', async (req, res) => {
 router.post('/:id/submit', async (req, res) => {
   const app = (await query('SELECT * FROM applications WHERE id = ?', [req.params.id]))[0];
   if (!app || app.applicant_id !== req.user.id) return res.status(404).json({ error: '申请不存在' });
-  if (!['draft', 'rejected'].includes(app.status)) return res.status(400).json({ error: '当前状态不可提交' });
+  if (!['draft', 'rejected', 'cancelled'].includes(app.status)) return res.status(400).json({ error: '当前状态不可提交' });
 
   // 报销申请：每行明细必须至少有 1 个发票/凭证附件（发票 OCR 查重，收据等仅作附件）
   if (app.type === 'expense') {
@@ -368,7 +368,7 @@ router.post('/:id/submit', async (req, res) => {
       [app.id]
     );
     const [submitted] = await conn.query(
-      "UPDATE applications SET department_id=?, status=?, flow_id=?, current_step=?, finance_scope=?, branch_owner_id=NULL, submitted_at=NOW(), finished_at=NULL WHERE id=? AND status IN ('draft','rejected')",
+      "UPDATE applications SET department_id=?, status=?, flow_id=?, current_step=?, finance_scope=?, branch_owner_id=NULL, submitted_at=NOW(), finished_at=NULL WHERE id=? AND status IN ('draft','rejected','cancelled')",
       [departmentId, firstPending ? engine.statusForNode(firstPending.node_type) : 'approved', flow.id,
        firstPending ? firstPending.step_order : 0, financeScope, app.id]
     );

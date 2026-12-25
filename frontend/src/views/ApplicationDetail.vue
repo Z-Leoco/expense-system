@@ -113,7 +113,7 @@
               <td class="col-detail"><span class="ellipsis" :title="inv.append_reason || '-'">{{ inv.append_reason || '-' }}</span></td>
               <td class="col-title"><a class="ellipsis" :title="inv.original_name" href="#" @click.prevent="openInvoice(inv.id)">{{ inv.original_name }}</a></td>
               <td v-if="canAppend">
-                <button v-if="app.applicant_id === store.user.id && ['draft','rejected'].includes(app.status)"
+                <button v-if="app.applicant_id === store.user.id && ['draft','rejected','cancelled'].includes(app.status)"
                         class="btn btn-sm btn-danger" @click="removeInvoice(inv)">删除</button>
                 <span v-else class="muted">已冻结</span>
               </td>
@@ -241,7 +241,7 @@
 
     <div class="flex">
       <button class="btn" @click="$router.back()">返回</button>
-      <button v-if="['draft','rejected'].includes(app.status) && app.applicant_id === store.user.id"
+      <button v-if="['draft','rejected','cancelled'].includes(app.status) && app.applicant_id === store.user.id"
               class="btn btn-primary"
               @click="$router.push(app.type === 'expense' ? `/expense/${app.id}/edit` : `/apply/${app.id}/edit`)">编辑并重新提交</button>
     </div>
