@@ -297,13 +297,15 @@ router.put('/:id/items', async (req, res) => {
     let total = 0;
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
+      const seq = Number.parseInt(it.seq, 10);
       const row = [
-        it.seq != null ? parseInt(it.seq, 10) : i + 1,
-        it.biz_date || null, String(it.reason || ''), it.qty ?? null, String(it.unit || ''),
-        it.price ?? null, it.amount ?? null, it.invoiced_amount ?? null, it.uninvoiced_amount ?? null,
+        Number.isFinite(seq) ? seq : i + 1,
+        it.biz_date || null, String(it.reason || ''), num(it.qty), String(it.unit || ''),
+        // number 输入框清空后前端会提交 ''；DECIMAL 列必须写数字或 NULL，不能直接写 ''。
+        num(it.price), num(it.amount), num(it.invoiced_amount), num(it.uninvoiced_amount),
         String(it.remark || '')
       ];
-      total += parseFloat(it.amount) || 0;
+      total += num(it.amount) || 0;
       if (it.id) {
         await conn.query(
           `UPDATE expense_items SET seq=?, biz_date=?, reason=?, qty=?, unit=?, price=?, amount=?, invoiced_amount=?, uninvoiced_amount=?, remark=? WHERE id=? AND application_id=?`,

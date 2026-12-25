@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.3.1：费用报销单多张切换改为仅手动箭头（去除鼠标滚轮）
-const APP_VERSION = '2.3.1';
+// 2.3.2：修复报销明细空金额字符串导致 DECIMAL 保存报错
+const APP_VERSION = '2.3.2';
 
 const route = useRoute();
 const router = useRouter();
