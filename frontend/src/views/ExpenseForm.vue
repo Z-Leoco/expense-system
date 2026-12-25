@@ -21,9 +21,9 @@
     </div>
 
     <div class="card" v-if="loaded">
-      <div class="flex-between mb">
-        <h3 style="margin:0">报销明细（{{ items.length }} 行，合计 {{ fmtMoney(total) }}）</h3>
-        <button class="btn btn-sm" @click="addRow">➕ 添加一行</button>
+      <div class="mb">
+        <h3 style="margin:0 0 6px">报销明细（{{ items.length }} 行，合计 {{ fmtMoney(total) }}）</h3>
+        <p class="muted" style="margin:0">明细以最近一次上传的报销表为准；如需新增明细，请修改报销表后重新上传。</p>
       </div>
       <div class="table-wrap">
         <table class="items-table">
@@ -181,12 +181,6 @@ async function uploadXlsx(e) {
     sheets.value = []; cur.value = 0; loaded.value = true;
     toast(`解析成功：${r.items.length} 行，合计 ${fmtMoney(r.application.amount)}`);
   } catch (err) { toast(err.message, 'err'); } finally { parsing.value = false; }
-}
-
-function addRow() {
-  items.value.push(normItem({ seq: items.value.length ? Math.max(...items.value.map(i => parseInt(i.seq) || 0)) + 1 : 1,
-    biz_date: '', reason: '', qty: null, unit: '', price: null, amount: null,
-    invoiced_amount: null, uninvoiced_amount: null, remark: '' }));
 }
 
 async function saveItems() {

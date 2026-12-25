@@ -46,8 +46,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { store, ROLE_LABEL } from './store';
 import Login from './views/Login.vue';
 
-// 2.3.2：修复报销明细空金额字符串导致 DECIMAL 保存报错
-const APP_VERSION = '2.3.2';
+// 2.3.3：报销明细移除手动添加行，新增明细通过重新上传报销表完成
+const APP_VERSION = '2.3.3';
 
 const route = useRoute();
 const router = useRouter();
